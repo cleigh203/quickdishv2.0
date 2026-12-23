@@ -1,4 +1,4 @@
-﻿// VERSION 1005 - REMOVED DEBUG UI (Listening, Last Heard, etc.)
+// VERSION 1005 - REMOVED DEBUG UI (Listening, Last Heard, etc.)
 import React, { useState, useEffect, useRef } from "react";
 import { X, ChevronLeft, Menu, Mic, Volume2, Play, FastForward, Rewind, Timer, CheckCircle, RotateCcw } from "lucide-react";
 import { Recipe } from "@/types/recipe";
@@ -49,6 +49,7 @@ interface Timer {
   totalSeconds: number;
   remainingSeconds: number;
   isRunning: boolean;
+  deadline: number | null;
 }
 
 interface CookingModeProps {
@@ -65,7 +66,9 @@ const CookingMode = ({ recipe, onExit }: CookingModeProps) => {
   const [voiceSupported, setVoiceSupported] = useState(false);
   const [timers, setTimers] = useState<Timer[]>([]);
   
-  const timerIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const [manualTimerMinutes, setManualTimerMinutes] = useState("5");
+  const completedTimersRef = useRef(new Set<string>());
+  const timerSequenceRef = useRef(0);
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const currentStepRef = useRef(currentStep);
   const isListeningRef = useRef(false);
@@ -73,7 +76,6 @@ const CookingMode = ({ recipe, onExit }: CookingModeProps) => {
   const lastCommandTimeRef = useRef<{ time: number; lastCmd: string }>({ time: 0, lastCmd: '' });
   const hasAutoReadOnStartRef = useRef(false);
   const hasReadInitialStep = useRef(false);
-  const hasShownCompletionRef = useRef(false);
   const { toast } = useToast();
 
   // Update refs
@@ -92,83 +94,100 @@ const CookingMode = ({ recipe, onExit }: CookingModeProps) => {
     if (import.meta.env.DEV) console.log('Voice supported:', hasSupport);
   }, []);
 
-  // Timer logic
+  // Use a wall-clock deadline so a delayed browser tick doesn't extend a timer.
+  const hasRunningTimer = timers.some(t => t.isRunning);
   useEffect(() => {
-    if (timers.some(t => t.isRunning)) {
-      timerIntervalRef.current = setInterval(() => {
-        setTimers(prevTimers => 
-          prevTimers.map(timer => {
-            if (!timer.isRunning || timer.remainingSeconds <= 0) return timer;
-            const newRemaining = timer.remainingSeconds - 1;
-            if (newRemaining <= 0) {
-              playTimerSound();
-              toast({
-                title: `Timer Complete!`,
-                description: `Step ${timer.stepNumber} timer finished`,
-              });
-              return { ...timer, remainingSeconds: 0, isRunning: false };
-            }
-            return { ...timer, remainingSeconds: newRemaining };
-          })
-        );
-      }, 1000);
-    }
-    return () => {
-      if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
+    if (!hasRunningTimer) return;
+    const tick = () => {
+      const now = Date.now();
+      setTimers(prev => prev.map(timer => {
+        if (!timer.isRunning || timer.deadline === null) return timer;
+        const remainingSeconds = Math.max(0, Math.ceil((timer.deadline - now) / 1000));
+        if (remainingSeconds === timer.remainingSeconds) return timer;
+        return { ...timer, remainingSeconds, isRunning: remainingSeconds > 0, deadline: remainingSeconds > 0 ? timer.deadline : null };
+      }));
     };
+    tick();
+    const interval = setInterval(tick, 250);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [hasRunningTimer]);
+
+  // Announce completion only once, outside the state updater.
+  useEffect(() => {
+    for (const timer of timers) {
+      if (timer.remainingSeconds === 0 && !completedTimersRef.current.has(timer.id)) {
+        completedTimersRef.current.add(timer.id);
+        playTimerSound();
+        toast({ title: 'Timer complete!', description: 'Step ' + timer.stepNumber + ' timer finished. Check your food.' });
+      }
+    }
   }, [timers]);
 
   const parseTimeFromInstruction = (instruction: string): number[] => {
-    const timesSet = new Set<number>();
-    const pattern = /(\d+)(?:-(\d+))?\s*(?:more\s+)?(?:minute|min|mins|minutes|hour|hours|hr|hrs)/gi;
-    let match;
+    const times = new Set<number>();
+    const pattern = /(?:^|[^\d./])(\d+(?:\.\d+)?(?:\/\d+)?)(?:\s*(?:[-–—]|to)\s*(\d+(?:\.\d+)?(?:\/\d+)?))?\s*(?:more\s+)?(hours?|hrs?|minutes?|mins?|seconds?|secs?)\b/gi;
+    let match: RegExpExecArray | null;
     while ((match = pattern.exec(instruction)) !== null) {
-      const firstNum = parseInt(match[1]);
-      const secondNum = match[2] ? parseInt(match[2]) : null;
-      const unit = match[0].toLowerCase();
-      const isHour = unit.includes('hour') || unit.includes('hr');
-      const value = secondNum ? secondNum : firstNum;
-      const minutes = isHour ? value * 60 : value;
-      timesSet.add(minutes);
+      const [numerator, denominator = "1"] = (match[2] || match[1]).split("/");
+      const amount = Number(numerator) / Number(denominator);
+      const unit = match[3].toLowerCase();
+      const seconds = Math.round(amount * (unit.startsWith('h') ? 3600 : unit.startsWith('m') ? 60 : 1));
+      if (seconds > 0 && Number.isFinite(seconds)) times.add(seconds);
     }
-    return Array.from(timesSet);
+    return Array.from(times);
+  };
+
+  const formatDuration = (seconds: number): string => {
+    const minutes = Math.floor(seconds / 60);
+    const remainder = seconds % 60;
+    return [minutes ? minutes + (minutes === 1 ? ' minute' : ' minutes') : '', remainder ? remainder + (remainder === 1 ? ' second' : ' seconds') : ''].filter(Boolean).join(' ');
   };
 
   const playTimerSound = () => {
-    const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
-    const oscillator = audioContext.createOscillator();
-    const gainNode = audioContext.createGain();
-    oscillator.connect(gainNode);
-    gainNode.connect(audioContext.destination);
-    oscillator.frequency.value = 800;
-    oscillator.type = 'sine';
-    gainNode.gain.value = 0.3;
-    oscillator.start();
-    setTimeout(() => oscillator.stop(), 300);
+    try {
+      const Audio = window.AudioContext || (window as any).webkitAudioContext;
+      if (!Audio) return;
+      const audioContext = new Audio();
+      const oscillator = audioContext.createOscillator();
+      const gainNode = audioContext.createGain();
+      oscillator.connect(gainNode);
+      gainNode.connect(audioContext.destination);
+      oscillator.frequency.value = 800;
+      oscillator.type = 'sine';
+      gainNode.gain.value = 0.3;
+      oscillator.start();
+      oscillator.stop(audioContext.currentTime + 0.3);
+      oscillator.onended = () => { void audioContext.close().catch(() => undefined); };
+    } catch {
+      // The visible completion message still works when sound is unavailable.
+    }
   };
 
-  const startTimer = (stepNumber: number, minutes: number) => {
-    const timerId = `timer-${Date.now()}`;
-    const totalSeconds = minutes * 60;
+  const startTimer = (stepNumber: number, totalSeconds: number) => {
+    const seconds = Math.round(totalSeconds);
+    if (!Number.isFinite(seconds) || seconds <= 0) return;
+    const timerId = 'timer-' + Date.now() + '-' + (++timerSequenceRef.current);
     setTimers(prev => [...prev, {
       id: timerId,
       stepNumber,
-      totalSeconds,
-      remainingSeconds: totalSeconds,
+      totalSeconds: seconds,
+      remainingSeconds: seconds,
       isRunning: true,
+      deadline: Date.now() + seconds * 1000,
     }]);
-    toast({
-      title: "Timer Started",
-      description: `${minutes} minute${minutes > 1 ? 's' : ''} for Step ${stepNumber}`,
-    });
+    toast({ title: 'Timer started', description: formatDuration(seconds) + ' for Step ' + stepNumber });
   };
 
   const pauseTimer = (timerId: string) => {
-    setTimers(prev => prev.map(t => t.id === timerId ? { ...t, isRunning: false } : t));
+    setTimers(prev => prev.map(t => t.id === timerId && t.deadline !== null ? { ...t, remainingSeconds: Math.max(0, Math.ceil((t.deadline - Date.now()) / 1000)), isRunning: false, deadline: null } : t));
   };
 
   const resumeTimer = (timerId: string) => {
-    setTimers(prev => prev.map(t => t.id === timerId ? { ...t, isRunning: true } : t));
+    setTimers(prev => prev.map(t => t.id === timerId && !t.isRunning && t.remainingSeconds > 0 ? { ...t, isRunning: true, deadline: Date.now() + t.remainingSeconds * 1000 } : t));
   };
 
   const cancelTimer = (timerId: string) => {
@@ -178,7 +197,7 @@ const CookingMode = ({ recipe, onExit }: CookingModeProps) => {
   const formatTime = (seconds: number): string => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    return mins.toString().padStart(2, '0') + ':' + secs.toString().padStart(2, '0');
   };
 
   // --- CORE FUNCTIONALITY: TTS & MIC CONTROL ---
@@ -350,7 +369,7 @@ const CookingMode = ({ recipe, onExit }: CookingModeProps) => {
       const times = parseTimeFromInstruction(instruction);
       if (times.length > 0) {
         startTimer(step + 1, times[0]);
-        speakText(`Timer started for ${times[0]} minutes`);
+        speakText(`Timer started for ${formatDuration(times[0])}`);
       } else {
         speakText("No timer found in this step");
       }
@@ -508,7 +527,7 @@ const CookingMode = ({ recipe, onExit }: CookingModeProps) => {
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyPress = (e: KeyboardEvent) => {
-      if (showFullRecipe) return;
+      if (showFullRecipe || (e.target instanceof HTMLElement && (e.target.matches("input, textarea, select, button") || e.target.isContentEditable))) return;
       if (e.key === 'ArrowRight' || e.key === ' ') {
         e.preventDefault();
         handleNext();
@@ -525,36 +544,18 @@ const CookingMode = ({ recipe, onExit }: CookingModeProps) => {
     return () => window.removeEventListener('keydown', handleKeyPress);
   }, [currentStep, showFullRecipe]);
 
-  // Handle recipe completion toast (manual exit)
-  useEffect(() => {
-    if (recipe.instructions.length === 0) return;
-    if (currentStep === recipe.instructions.length - 1) {
-      if (!hasShownCompletionRef.current) {
-        hasShownCompletionRef.current = true;
-        toast({ title: "Cooking complete! Enjoy!" });
-      }
-    } else {
-      hasShownCompletionRef.current = false;
-    }
-  }, [currentStep, recipe.instructions.length]);
-
   const handleNext = () => {
-    setCurrentStep(prev => {
-      if (prev < recipe.instructions.length - 1) {
-        return prev + 1;
-      }
-
-      // On last step, clicking "DONE!" should exit
-      if (isListeningRef.current) {
-        speakText("Cooking complete! Enjoy your meal!");
-        setTimeout(() => {
-          handleExit();
-        }, 1000); // Give TTS time to start
-      } else {
-        handleExit();
-      }
-      return prev; // Already on last step
-    });
+    if (currentStep < recipe.instructions.length - 1) {
+      setCurrentStep(prev => Math.min(prev + 1, recipe.instructions.length - 1));
+      return;
+    }
+    toast({ title: 'Cooking complete! Enjoy your meal.' });
+    if (isListeningRef.current) {
+      speakText('Cooking complete! Enjoy your meal!');
+      setTimeout(() => handleExit(), 1000);
+    } else {
+      handleExit();
+    }
   };
 
   const handlePrevious = () => {
@@ -599,7 +600,8 @@ const CookingMode = ({ recipe, onExit }: CookingModeProps) => {
   const stepIngredients = getStepIngredients(currentInstruction);
   const progress = ((currentStep + 1) / recipe.instructions.length) * 100;
   const stepTimes = parseTimeFromInstruction(currentInstruction);
-  const hasActiveTimerForStep = timers.some(t => t.stepNumber === currentStep + 1 && t.remainingSeconds > 0);
+  const manualSeconds = Math.round(Number(manualTimerMinutes) * 60);
+  const validManualTimer = Number.isFinite(manualSeconds) && manualSeconds >= 6 && manualSeconds <= 10800;
 
   if (showFullRecipe) {
     return (
@@ -699,19 +701,29 @@ const CookingMode = ({ recipe, onExit }: CookingModeProps) => {
         )}
 
         {/* Timer Buttons */}
-        {stepTimes.length > 0 && !hasActiveTimerForStep && (
+        {stepTimes.length > 0 && (
           <div className="mt-6 flex flex-col gap-3">
-            {stepTimes.map((minutes, i) => (
+            {stepTimes.map((seconds, i) => (
               <button
                 key={i}
-                onClick={() => startTimer(currentStep + 1, minutes)}
+                onClick={() => startTimer(currentStep + 1, seconds)}
+                disabled={timers.some(t => t.stepNumber === currentStep + 1 && t.totalSeconds === seconds && t.remainingSeconds > 0)}
                 className="w-full h-12 sm:h-14 bg-[#047857] text-white rounded-xl font-semibold text-base sm:text-lg shadow-lg hover:bg-[#065f46] transition-all"
               >
-                Start {minutes} Minute Timer
+                Start {formatDuration(seconds)} timer
               </button>
             ))}
           </div>
         )}
+
+        <div className="mt-5 rounded-xl border border-green-200 bg-green-50 p-4">
+          <label htmlFor="manual-timer-minutes" className="block font-semibold text-green-900 mb-2">Custom timer (minutes)</label>
+          <div className="flex gap-2">
+            <input id="manual-timer-minutes" type="number" inputMode="decimal" min="0.1" max="180" step="any" value={manualTimerMinutes} onChange={e => setManualTimerMinutes(e.target.value)} className="min-w-0 flex-1 rounded-lg border border-green-300 px-3 py-2 text-gray-900 bg-white" />
+            <button type="button" disabled={!validManualTimer} onClick={() => startTimer(currentStep + 1, manualSeconds)} className="rounded-lg bg-[#047857] text-white px-4 py-2 font-semibold disabled:opacity-50">Start timer</button>
+          </div>
+          <p className="text-xs text-green-800 mt-2">Timers are reminders. Keep Cooking Mode open for alerts.</p>
+        </div>
 
         {/* VOICE CONTROL */}
         {voiceSupported && (
@@ -809,7 +821,7 @@ const CookingMode = ({ recipe, onExit }: CookingModeProps) => {
                 <span className="font-medium text-gray-700">Step {timer.stepNumber}</span>
                 <span className="text-2xl font-bold text-green-600">{formatTime(timer.remainingSeconds)}</span>
                 <div className="flex gap-2">
-                  {timer.remainingSeconds > 0 && (
+                  {timer.remainingSeconds > 0 ? (
                     <>
                       <button onClick={() => timer.isRunning ? pauseTimer(timer.id) : resumeTimer(timer.id)} className="text-sm text-gray-600 px-2">
                         {timer.isRunning ? 'Pause' : 'Resume'}
@@ -818,6 +830,8 @@ const CookingMode = ({ recipe, onExit }: CookingModeProps) => {
                         Cancel
                       </button>
                     </>
+                  ) : (
+                    <button onClick={() => cancelTimer(timer.id)} className="text-sm text-green-800 px-2">Dismiss</button>
                   )}
                 </div>
               </div>
