@@ -1,38 +1,41 @@
 import { PantryItem, PantryCategory } from "@/types/pantry";
 
-/**
- * Matches a pantry item to a recipe ingredient with fuzzy matching and substitutions
- */
-export const ingredientMatch = (pantryItem: string, recipeIngredient: string): boolean => {
-  const pantry = pantryItem.toLowerCase().trim();
-  const recipe = recipeIngredient.toLowerCase().trim();
-  
-  // Exact match
-  if (pantry === recipe) return true;
-  
-  // Contains match (either direction)
-  if (pantry.includes(recipe) || recipe.includes(pantry)) return true;
-  
-  // Common substitutions
-  const substitutions: Record<string, string[]> = {
-    'chicken breast': ['chicken', 'poultry'],
-    'chicken thigh': ['chicken', 'poultry'],
-    'all-purpose flour': ['flour'],
-    'whole wheat flour': ['flour'],
-    'olive oil': ['oil', 'vegetable oil'],
-    'canola oil': ['oil', 'vegetable oil'],
-    'white sugar': ['sugar'],
-    'brown sugar': ['sugar'],
-    'salt': ['sea salt', 'kosher salt'],
-    'milk': ['whole milk', '2% milk', 'skim milk'],
+/** Normalize names conservatively: match ingredients, not implied substitutions. */
+const normalizeIngredient = (ingredient: string): string => {
+  const plurals: Record<string, string> = {
+    eggs: 'egg', tomatoes: 'tomato', potatoes: 'potato', onions: 'onion',
+    carrots: 'carrot', apples: 'apple', bananas: 'banana', lemons: 'lemon', limes: 'lime',
+    peppers: 'pepper', cloves: 'clove', mushrooms: 'mushroom', beans: 'bean',
+    chickpeas: 'chickpea', scallions: 'scallion', cucumbers: 'cucumber',
+    avocados: 'avocado', strawberries: 'strawberry', blueberries: 'blueberry',
+    raspberries: 'raspberry', breasts: 'breast', thighs: 'thigh', tortillas: 'tortilla',
   };
-  
-  for (const [key, values] of Object.entries(substitutions)) {
-    if (pantry.includes(key) && values.some(v => recipe.includes(v))) return true;
-    if (recipe.includes(key) && values.some(v => pantry.includes(v))) return true;
-  }
-  
-  return false;
+  const aliases: Record<string, string> = {
+    'scallion': 'green onion', 'spring onion': 'green onion',
+    'garbanzo bean': 'chickpea', 'aubergine': 'eggplant', 'courgette': 'zucchini',
+    'cilantro leaf': 'cilantro', 'coriander leaf': 'cilantro',
+    'confectioners sugar': 'powdered sugar', 'confectioner s sugar': 'powdered sugar',
+  };
+  const normalized = ingredient
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\((?:finely )?(?:chopped|diced|sliced|minced|grated)\)/g, '')
+    .replace(/,\s*(?:finely )?(?:chopped|diced|sliced|minced|grated|to taste)\s*$/g, '')
+    .replace(/^(?:finely )?(?:chopped|diced|sliced|minced|grated)\s+/g, '')
+    .replace(/\s+to taste$/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .map(word => plurals[word] || word)
+    .join(' ');
+  return aliases[normalized] || normalized;
+};
+
+export const ingredientMatch = (pantryItem: string, recipeIngredient: string): boolean => {
+  const pantry = normalizeIngredient(pantryItem);
+  const recipe = normalizeIngredient(recipeIngredient);
+  // Do not infer that eggplant is egg, almond milk is milk, or one oil is another.
+  return pantry.length > 0 && pantry === recipe;
 };
 
 interface ShoppingItem {
@@ -43,48 +46,11 @@ interface ShoppingItem {
   recipes?: string[];
 }
 
-/**
- * Normalizes ingredient name for fuzzy matching
- */
-const normalizeIngredient = (ingredient: string): string => {
-  return ingredient
-    .toLowerCase()
-    .replace(/[,.].*$/, '') // Remove everything after comma/period
-    .trim()
-    .replace(/s$/, ''); // Remove trailing 's' for plurals
-};
-
-/**
- * Checks if an ingredient exists in pantry with fuzzy matching
- */
+/** Check that an available pantry item has the same ingredient name. */
 export const isInPantry = (
   ingredientName: string,
   pantryItems: PantryItem[]
-): boolean => {
-  const normalizedIngredient = normalizeIngredient(ingredientName);
-  
-  console.log('Checking ingredient:', ingredientName, '→ normalized:', normalizedIngredient);
-  console.log('Against pantry:', pantryItems.map(p => p.name));
-  
-  const match = pantryItems.some(item => {
-    const normalizedPantry = normalizeIngredient(item.name);
-    // Check if either contains the other (handles "ginger" vs "fresh ginger")
-    const isMatch = normalizedIngredient.includes(normalizedPantry) || 
-                    normalizedPantry.includes(normalizedIngredient);
-    
-    if (isMatch) {
-      console.log('✅ MATCH:', ingredientName, 'matches pantry item:', item.name);
-    }
-    
-    return isMatch;
-  });
-  
-  if (!match) {
-    console.log('❌ NO MATCH for:', ingredientName);
-  }
-  
-  return match;
-};
+): boolean => pantryItems.some(item => item.quantity > 0 && ingredientMatch(item.name, ingredientName));
 
 /**
  * Filters shopping list by removing items that exist in pantry
