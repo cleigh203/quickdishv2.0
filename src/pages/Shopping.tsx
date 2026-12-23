@@ -65,6 +65,47 @@ const categorizeItem = (itemName: string): { emoji: string; name: string } => {
   return { emoji: '🍖', name: 'OTHER' };
 };
 
+type GroceryPricing = { owner: string | null; budget: string; estimates: Record<string, string> };
+const emptyPricing = (owner: string | null = null): GroceryPricing => ({ owner, budget: '', estimates: {} });
+const priceKey = (item: ShoppingItem): string => JSON.stringify([item.id, item.item.trim().toLowerCase(), (item.amount || '').trim()]);
+
+/** Prices are user-entered line totals, not store quotes. Blank and invalid values are unknown. */
+export const parseEstimateCents = (raw: string | undefined): number | null => {
+  const value = (raw || '').trim();
+  if (!/^(?:\d{1,6}(?:\.\d{0,2})?|\.\d{1,2})$/.test(value)) return null;
+  const cents = Math.round(Number(value) * 100);
+  return Number.isSafeInteger(cents) && cents >= 0 ? cents : null;
+};
+
+export const summarizeGroceryEstimates = (items: ShoppingItem[], estimates: Record<string, string>) => {
+  let cents = 0, priced = 0, unknown = 0;
+  for (const item of items) {
+    if (item.checked) continue;
+    const price = parseEstimateCents(estimates[priceKey(item)]);
+    if (price === null) unknown++;
+    else { cents += price; priced++; }
+  }
+  return { cents, priced, unknown };
+};
+const dollars = (cents: number) => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+const validPriceInput = (value: string) => /^\d{0,6}(?:\.\d{0,2})?$/.test(value);
+const pricingStorageKey = (owner: string) => 'quickdish.grocery-estimates.v1.' + owner;
+export const readGroceryPricing = (raw: string | null, owner: string): GroceryPricing => {
+  try {
+    if (!raw) return emptyPricing(owner);
+    const parsed = JSON.parse(raw);
+    const entries = Object.entries(parsed?.estimates || {}).filter(([key, value]) => key.startsWith('[') && typeof value === 'string' && validPriceInput(value));
+    return { owner, budget: typeof parsed?.budget === 'string' && validPriceInput(parsed.budget) ? parsed.budget : '', estimates: Object.fromEntries(entries.slice(0, 1000)) as Record<string, string> };
+  } catch { return emptyPricing(owner); }
+};
+
+/** Share only remaining shopping entries, never account information or personal notes. */
+export const formatGroceryShare = (items: ShoppingItem[]): string => {
+  const rows = items.filter(item => !item.checked).map(item => '- ' + [item.amount, item.item].filter(Boolean).join(' ').replace(/[\r\n]+/g, ' '));
+  return rows.length ? 'QuickDish shopping list\n' + rows.join('\n') : '';
+};
+const escapePrintText = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char] || char));
+
 const Shopping = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -75,16 +116,13 @@ const Shopping = () => {
     toggleItem, 
     removeItem: removeFromList, 
     clearCompleted, 
-    clearAll, 
-    setList,
-    forceSync,
-    addItems
+    forceSync
   } = useShoppingList();
   
   const [pantryItems, setPantryItems] = useState<string[]>([]);
   const [pantryLoading, setPantryLoading] = useState(true);
   const [showClearDialog, setShowClearDialog] = useState(false);
-  const [hidePantryItems, setHidePantryItems] = useState(true);
+  const [hidePantryItems, setHidePantryItems] = useState(false);
   const [showStoreDialog, setShowStoreDialog] = useState(false);
   const [creatingInstacartList, setCreatingInstacartList] = useState(false);
   const [swipedItemId, setSwipedItemId] = useState<number | null>(null);
@@ -93,203 +131,100 @@ const Shopping = () => {
   const { toast } = useToast();
   const { createShoppingListLink } = useInstacart();
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const shoppingListRef = useRef(shoppingList);
+  const [pantryOwner, setPantryOwner] = useState<string | null>(null);
+  const [pricing, setPricing] = useState<GroceryPricing>(() => emptyPricing());
+  const [priceStorageFailed, setPriceStorageFailed] = useState(false);
+  const [shareText, setShareText] = useState('');
+  const activeOwner = user?.id || null;
+  const shareOwnerRef = useRef(activeOwner);
+  shareOwnerRef.current = activeOwner;
+  const currentPricing = pricing.owner === activeOwner ? pricing : emptyPricing(activeOwner);
 
-  // Scroll restoration - ensures main pages start at top
-
-  // Keep ref in sync with shopping list
   useEffect(() => {
-    shoppingListRef.current = shoppingList;
-  }, [shoppingList]);
+    setShareText('');
+    setShowClearDialog(false);
+    setPriceStorageFailed(false);
+    if (!activeOwner) { setPricing(emptyPricing()); return; }
+    try { setPricing(readGroceryPricing(localStorage.getItem(pricingStorageKey(activeOwner)), activeOwner)); }
+    catch { setPricing(emptyPricing(activeOwner)); setPriceStorageFailed(true); }
+  }, [activeOwner]);
 
-  // Auto-remove specific recipes on mount
   useEffect(() => {
-    const recipesToRemove = [
-      "20 minute beef and broccoli recipe",
-      "stuffed bell peppers x2"
-    ];
-    
-    recipesToRemove.forEach(recipeTitle => {
-      const itemsToRemove = shoppingList.filter(item => 
-        item.recipes?.includes(recipeTitle)
-      );
-      
-      if (itemsToRemove.length > 0) {
-        itemsToRemove.forEach(item => removeFromList(item.id));
-      }
-    });
-  }, []);
+    if (!activeOwner || pricing.owner !== activeOwner) return;
+    try { localStorage.setItem(pricingStorageKey(activeOwner), JSON.stringify({ budget: pricing.budget, estimates: pricing.estimates })); }
+    catch { setPriceStorageFailed(true); }
+  }, [activeOwner, pricing]);
 
-  // Load pantry items immediately (in parallel with shopping list)
-  useEffect(() => {
-    let isMounted = true;
-    
-    const loadPantryItems = async () => {
-      console.log('🔄 === LOADING PANTRY ITEMS ===');
-      console.log('🔄 User:', user?.id);
-      
-      if (!user) {
-        console.log('❌ No user, clearing pantry');
-        setPantryItems([]);
-        setPantryLoading(false);
+  const updateEstimate = (item: ShoppingItem, value: string) => {
+    if (!activeOwner || !validPriceInput(value)) return;
+    setPricing(prev => prev.owner === activeOwner ? { ...prev, estimates: { ...prev.estimates, [priceKey(item)]: value } } : prev);
+  };
+  const updateBudget = (value: string) => {
+    if (!activeOwner || !validPriceInput(value)) return;
+    setPricing(prev => prev.owner === activeOwner ? { ...prev, budget: value } : prev);
+  };
+  const priceSummary = useMemo(() => summarizeGroceryEstimates(shoppingList, currentPricing.estimates), [shoppingList, currentPricing.estimates]);
+  const budgetCents = parseEstimateCents(currentPricing.budget);
+
+  const shareRemaining = async () => {
+    const message = formatGroceryShare(shoppingList);
+    if (!message) { toast({ title: 'Nothing left to share' }); return; }
+    try {
+      if (typeof navigator.share === 'function') {
+        await navigator.share({ title: 'QuickDish shopping list', text: message });
         return;
       }
-      
-      setPantryLoading(true);
-      try {
-        console.log('🔍 Fetching pantry from DB for user:', user.id);
-        
-        const { data, error } = await supabase
-          .from('profiles')
-          .select('pantry_items')
-          .eq('id', user.id)
-          .single();
-
-        console.log('📦 Raw DB response:', data);
-        console.log('📦 Raw pantry_items from DB:', data?.pantry_items);
-        console.log('📦 DB error:', error);
-
-        if (error) {
-          console.error('❌ Error loading pantry:', error);
-          throw error;
-        }
-        
-        if (isMounted) {
-          const items = data?.pantry_items || [];
-          console.log('✅ Extracted items array:', items);
-          console.log('✅ Items type:', typeof items, 'isArray:', Array.isArray(items));
-          console.log('✅ Items length:', items.length);
-          console.log('✅ Items contents:', JSON.stringify(items));
-          
-          console.log('🎯 CALLING setPantryItems with:', items);
-          setPantryItems(items);
-          
-          console.log('🎯 CALLING setPantryLoading(false)');
-          setPantryLoading(false);
-        }
-      } catch (error) {
-        console.error('❌ Failed to load pantry items:', error);
-        if (isMounted) {
-          setPantryItems([]);
-          setPantryLoading(false);
-        }
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(message);
+        if (shareOwnerRef.current === activeOwner) toast({ title: 'Shopping list copied', description: 'Paste it into a message to your household.' });
+        return;
       }
-    };
-
-    loadPantryItems();
-
-    // Set up real-time subscription for pantry changes
-    if (user) {
-      const channel = supabase
-        .channel('pantry-changes')
-        .on(
-          'postgres_changes',
-          {
-            event: 'UPDATE',
-            schema: 'public',
-            table: 'profiles',
-            filter: `id=eq.${user.id}`
-          },
-          (payload) => {
-            console.log('Pantry updated:', payload);
-            if (payload.new && isMounted) {
-              const newPantryItems = (payload.new as any).pantry_items || [];
-              const oldPantryItems = pantryItems;
-              
-              setPantryItems(newPantryItems);
-              
-              // Auto-remove matching items from shopping list (always sync on any pantry change)
-              const pantryItemsFormatted: PantryItem[] = newPantryItems.map((name: string) => ({
-                id: `pantry-${name}`,
-                name,
-                quantity: 1,
-                unit: 'unit',
-                category: 'other' as const,
-                addedDate: new Date().toISOString(),
-              }));
-
-              const { filtered, removed } = filterShoppingListByPantry(shoppingListRef.current, pantryItemsFormatted);
-              
-              if (removed.length > 0) {
-                // Update shopping list to remove pantry items
-                setList(filtered);
-                
-                console.log(`Shopping list synced: removed ${removed.length} pantry items`);
-                
-                toast({
-                  title: "Shopping list updated",
-                  description: `Removed ${removed.length} item${removed.length > 1 ? 's' : ''} already in pantry`,
-                });
-              }
-            }
-          }
-        )
-        .subscribe();
-
-      return () => {
-        isMounted = false;
-        supabase.removeChannel(channel);
-      };
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
     }
-    
-    return () => {
-      isMounted = false;
-    };
-  }, [user, toast, setList]);
+    if (shareOwnerRef.current === activeOwner) setShareText(message);
+  };
 
-  // Auto-filter shopping list by pantry (always on) + track hidden count
+  // Pantry names are only a display filter. Never delete groceries in response to pantry changes.
+  useEffect(() => {
+    let active = true;
+    setPantryItems([]);
+    setPantryOwner(null);
+    setHidePantryItems(false);
+    setPantryLoading(Boolean(user));
+    if (!user) return;
+    const owner = user.id;
+    const updateNames = (value: unknown) => {
+      if (!active) return;
+      setPantryItems(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && Boolean(item.trim())) : []);
+      setPantryOwner(owner);
+      setPantryLoading(false);
+    };
+    const load = async () => {
+      try {
+        const { data, error } = await supabase.from('profiles').select('pantry_items').eq('id', owner).single();
+        if (error) throw error;
+        updateNames(data?.pantry_items);
+      } catch { if (active) setPantryLoading(false); }
+    };
+    void load();
+    const channel = supabase.channel('pantry-changes-' + owner).on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles', filter: 'id=eq.' + owner }, payload => {
+      if (payload.new) updateNames((payload.new as { pantry_items?: unknown }).pantry_items);
+    }).subscribe();
+    return () => { active = false; supabase.removeChannel(channel); };
+  }, [user?.id]);
+
   const { displayList, hiddenCount } = useMemo(() => {
-    console.log('');
-    console.log('=== 📊 SHOPPING LIST FILTERING useMemo TRIGGERED ===');
-    console.log('📊 pantryItems state:', pantryItems);
-    console.log('📊 pantryItems length:', pantryItems?.length);
-    console.log('📊 pantryItems type:', typeof pantryItems);
-    console.log('📊 pantryItems is array?:', Array.isArray(pantryItems));
-    console.log('📊 pantryItems contents:', JSON.stringify(pantryItems));
-    console.log('📊 shoppingList length:', shoppingList?.length);
-    console.log('📊 shoppingList items:', shoppingList.map(i => i.item));
-    console.log('📊 hidePantryItems toggle:', hidePantryItems);
-    
-    // Always filter pantry items by default
-    const pantryItemsFormatted: PantryItem[] = pantryItems.map(name => ({
-      id: `pantry-${name}`,
-      name,
-      quantity: 1,
-      unit: 'unit',
-      category: 'other' as const,
-      addedDate: new Date().toISOString(),
-    }));
-
-    console.log('🏪 Formatted pantry items:', pantryItemsFormatted.length, 'items');
-    console.log('🏪 Formatted pantry names:', pantryItemsFormatted.map(p => p.name));
-
-    console.log('🔧 Calling filterShoppingListByPantry...');
-    const { filtered, removed } = filterShoppingListByPantry(shoppingList, pantryItemsFormatted);
-    
-    console.log('✅ Filter result - Kept:', filtered.length, filtered.map(i => i.item));
-    console.log('❌ Filter result - Removed:', removed.length, removed.map(i => i.item));
-    console.log('=== 📊 END FILTERING ===');
-    console.log('');
-    
-    // If toggle is OFF, show all items but still track what could be hidden
-    if (!hidePantryItems) {
-      return { 
-        displayList: shoppingList, 
-        hiddenCount: removed.length 
-      };
-    }
-
-    // If toggle is ON, actually filter them out
-    return { 
-      displayList: filtered, 
-      hiddenCount: removed.length 
-    };
-  }, [shoppingList, pantryItems, hidePantryItems]);
+    const names = pantryOwner === user?.id ? pantryItems : [];
+    const formatted: PantryItem[] = names.map(name => ({ id: 'pantry-' + name, name, quantity: 1, unit: 'unit', category: 'other', addedDate: new Date().toISOString() }));
+    const { filtered, removed } = filterShoppingListByPantry(shoppingList, formatted);
+    return { displayList: hidePantryItems ? filtered : shoppingList, hiddenCount: removed.length };
+  }, [shoppingList, pantryItems, pantryOwner, user?.id, hidePantryItems]);
 
   // Check for all items checked with debounce (memoized to prevent loops)
   const allChecked = useMemo(() => 
-    displayList.length > 0 && displayList.every(item => item.checked),
-    [displayList]
+    shoppingList.length > 0 && shoppingList.every(item => item.checked),
+    [shoppingList]
   );
 
   useEffect(() => {
@@ -328,28 +263,15 @@ const Shopping = () => {
     toast({ title: "Removed from shopping list" });
   };
 
-  const removeRecipe = (recipeTitle: string) => {
-    const itemsToRemove = shoppingList.filter(item => 
-      item.recipes?.includes(recipeTitle)
-    );
-    
-    itemsToRemove.forEach(item => removeFromList(item.id));
-    
-    toast({ 
-      title: `Removed ${recipeTitle}`, 
-      description: `${itemsToRemove.length} ingredient${itemsToRemove.length !== 1 ? 's' : ''} removed`
-    });
-  };
-
   const handleClearCompleted = () => {
     clearCompleted();
     toast({ title: "Cleared completed items" });
   };
 
   const handleClearAll = () => {
-    clearAll();
+    clearCompleted();
     setShowClearDialog(false);
-    toast({ title: "Shopping list cleared!" });
+    toast({ title: "Completed groceries cleared" });
   };
 
   const handlePrint = () => {
@@ -468,9 +390,9 @@ const Shopping = () => {
             ${displayList.map(item => `
               <tr class="${item.checked ? 'checked' : ''}">
                 <td style="text-align: center;">${item.checked ? '✓' : ''}</td>
-                <td>${item.item || ''}</td>
-                <td>${item.amount || ''}</td>
-                <td>${item.recipes ? item.recipes.join(', ') : ''}</td>
+                <td>${escapePrintText(item.item)}</td>
+                <td>${escapePrintText(item.amount)}</td>
+                <td>${escapePrintText(item.recipes?.join(', '))}</td>
               </tr>
             `).join('')}
           </tbody>
@@ -494,10 +416,11 @@ const Shopping = () => {
 
   const handleShopOnline = async () => {
     // Create Instacart shopping list link
-    if (displayList.length === 0) {
+    const remaining = displayList.filter(item => !item.checked);
+    if (remaining.length === 0) {
       toast({
         title: "Empty list",
-        description: "Add items to your shopping list first",
+        description: "Add unchecked items to your shopping list first",
         variant: "destructive"
       });
       return;
@@ -505,7 +428,7 @@ const Shopping = () => {
 
     setCreatingInstacartList(true);
     try {
-      const instacartUrl = await createShoppingListLink(displayList, "QuickDish Shopping List");
+      const instacartUrl = await createShoppingListLink(remaining, "QuickDish Shopping List");
       
       if (instacartUrl) {
         // Open Instacart in new tab
@@ -615,10 +538,10 @@ const Shopping = () => {
                   {syncError === 'no-cache' && 'Connection Issue'}
                 </div>
                 <div className="text-xs opacity-90">
-                  {syncError === 'timeout' && 'Connection slow. Changes will sync when connection improves.'}
+                  {syncError === 'timeout' && 'Connection slow. Refresh and verify your edits before continuing.'}
                   {syncError === 'conflict' && 'List was modified on another device. Click Force Sync to reload.'}
-                  {syncError === 'error' && 'Changes will sync when connection improves.'}
-                  {syncError === 'no-cache' && 'You can still add items. They\'ll sync when connection improves.'}
+                  {syncError === 'error' && 'Refresh and verify your edits before continuing.'}
+                  {syncError === 'no-cache' && 'Reconnect and refresh before editing your list.'}
                 </div>
               </div>
             </div>
@@ -636,6 +559,16 @@ const Shopping = () => {
           </div>
         ) : (
           <>
+            <section className="mx-5 my-4 rounded-2xl border border-border bg-card p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3"><h2 className="font-semibold text-lg">Grocery budget</h2><button type="button" onClick={shareRemaining} disabled={!shoppingList.some(item => !item.checked)} className="rounded-xl border px-3 py-2 text-sm font-medium disabled:opacity-50">Share remaining list</button></div>
+              <div className="grid grid-cols-2 gap-3 items-end"><div><p className="text-xs text-muted-foreground">Estimated remaining subtotal</p><p className="text-2xl font-bold tabular-nums">{priceSummary.priced ? dollars(priceSummary.cents) : '—'}</p></div><label className="text-xs text-muted-foreground">Budget (USD)<input inputMode="decimal" aria-label="Remaining grocery budget in dollars" value={currentPricing.budget} onChange={event => updateBudget(event.target.value)} placeholder="Optional" className="mt-1 w-full rounded-lg border bg-background px-3 py-2 text-sm text-foreground" /></label></div>
+              <p className="text-xs text-muted-foreground">{priceSummary.priced} priced · {priceSummary.unknown} unpriced. Estimates are entered by you for each entire grocery line. Totals exclude checked items, taxes and fees; prices are not live store quotes.</p>
+              {budgetCents !== null && <p role="status" className={'text-sm font-semibold ' + (priceSummary.cents > budgetCents ? 'text-destructive' : 'text-emerald-700')}>{priceSummary.cents > budgetCents ? dollars(priceSummary.cents - budgetCents) + ' above budget' : dollars(budgetCents - priceSummary.cents) + ' of budget remaining' }{priceSummary.unknown > 0 ? ' (partial estimate)' : ''}</p>}
+              {priceStorageFailed && <p role="status" className="text-xs text-amber-700">Estimates could not be saved on this device.</p>}
+              <details className="rounded-xl bg-muted/40 px-3 py-2"><summary className="cursor-pointer font-medium text-sm">Enter or update item costs</summary><p className="my-2 text-xs text-muted-foreground">Saved on this device for your account. A changed quantity needs a new estimate.</p><div className="space-y-2">{shoppingList.filter(item => !item.checked).map(item => <label key={priceKey(item)} className="flex items-center gap-3 justify-between text-sm"><span className="min-w-0 flex-1">{item.amount && item.amount + ' '}{item.item}</span><input inputMode="decimal" aria-label={'Estimated cost for ' + item.item} placeholder="$0.00" value={currentPricing.estimates[priceKey(item)] || ''} onChange={event => updateEstimate(item, event.target.value)} className="w-24 rounded-lg border bg-background px-2 py-2 text-right" /></label>)}</div></details>
+              {shareText && <div className="space-y-2"><label className="text-sm font-medium" htmlFor="shopping-share">Copy and share this snapshot</label><textarea id="shopping-share" readOnly value={shareText} rows={5} className="w-full rounded-lg border bg-background p-2 text-sm" onFocus={event => event.target.select()} /><button type="button" className="text-sm text-muted-foreground" onClick={() => setShareText('')}>Close</button></div>}
+              <p className="text-xs text-muted-foreground">Sharing sends a text snapshot; recipients do not receive access to your account or live list.</p>
+            </section>
             {/* Shopping Modes Explanation */}
             <div className="px-5 pt-5">
               <div className="bg-emerald-50 border-l-4 border-emerald-700 p-4 mb-6 rounded">
@@ -664,7 +597,7 @@ const Shopping = () => {
                   <InstacartButton
                     onClick={handleShopOnline}
                     loading={creatingInstacartList}
-                    disabled={displayList.length === 0}
+                    disabled={!displayList.some(item => !item.checked)}
                     className="w-full"
                   />
                 </Suspense>
@@ -705,7 +638,7 @@ const Shopping = () => {
                   className="data-[state=checked]:bg-[#047857]"
                 />
                 <span className="text-sm font-medium text-emerald-800">
-                  Hide pantry items {hiddenCount > 0 && `(${hiddenCount})`}
+                  Hide pantry name matches {hiddenCount > 0 && `(${hiddenCount})`}
                 </span>
               </div>
               <button
@@ -732,7 +665,7 @@ const Shopping = () => {
             )}
 
             {/* Pantry Loading Screen */}
-            {pantryLoading && user && <LoadingScreen message="Loading your pantry..." delay={0} />}
+            {pantryLoading && user && <p className="px-5 py-2 text-xs text-muted-foreground" role="status">Checking pantry names…</p>}
 
             {loading ? (
               // Show skeleton loaders while loading
@@ -751,10 +684,10 @@ const Shopping = () => {
               <div className="px-5 py-12 text-center">
                 <div className="text-6xl mb-4">✨</div>
                 <p className="text-muted-foreground text-lg mb-2">
-                  All items are already in your pantry! 🎉
+                  All visible groceries match pantry names. Check quantities before shopping.
                 </p>
                 <p className="text-sm text-muted-foreground">
-                  Toggle off "Hide pantry items" to see all items
+                  Turn off the pantry filter to see all items. No groceries have been deleted.
                 </p>
               </div>
             ) : (
@@ -896,7 +829,7 @@ const Shopping = () => {
               <AlertDialogTitle className="text-2xl">Shopping Complete!</AlertDialogTitle>
             </div>
             <AlertDialogDescription className="text-base">
-              All items checked off. Clear your list?
+              All groceries were checked off. Clear completed groceries? Unchecked groceries will stay on your list.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="gap-2">
@@ -907,7 +840,7 @@ const Shopping = () => {
               onClick={handleClearAll}
               className="bg-[#047857] text-white hover:bg-[#065f46]"
             >
-              Clear List
+              Clear Completed
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
