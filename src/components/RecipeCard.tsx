@@ -29,9 +29,9 @@ export const RecipeCard = ({ recipe, onClick, showSaveButton = true, showRemoveB
 
   return (
     <Card
-      className="recipe-card border-0 h-full flex flex-col rounded-lg sm:rounded-xl mb-4"
+      className="recipe-card !rounded-2xl !border !border-border !shadow-sm hover:!shadow-md hover:!translate-y-0 hover:!scale-100 h-full flex flex-col mb-4"
       onClick={onClick}
-      style={{ cursor: onClick ? 'pointer' : 'default', minHeight: '300px' }}
+      style={{ cursor: onClick ? 'pointer' : 'default', minHeight: '280px' }}
       data-recipe-card
     >
       <div className="relative">
@@ -39,7 +39,7 @@ export const RecipeCard = ({ recipe, onClick, showSaveButton = true, showRemoveB
         {recipe.id?.startsWith('custom-') ? (
           /* Custom Recipe - show image or placeholder */
           recipe.imageUrl || recipe.image ? (
-            <div className="relative w-full aspect-[4/3] overflow-hidden bg-muted">
+            <div className="relative w-full aspect-[4/3] overflow-hidden bg-muted rounded-t-2xl">
               {/* Loading skeleton placeholder */}
               {!imageLoaded && (
                 <div className="absolute inset-0 bg-muted animate-pulse z-0" />
@@ -80,7 +80,7 @@ export const RecipeCard = ({ recipe, onClick, showSaveButton = true, showRemoveB
           </div>
         ) : (
           /* Regular recipe with image */
-          <div className="relative w-full aspect-[4/3] overflow-hidden bg-muted">
+          <div className="relative w-full aspect-[4/3] overflow-hidden bg-muted rounded-t-2xl">
             {/* Loading skeleton placeholder */}
             {!imageLoaded && (
               <div className="absolute inset-0 bg-muted animate-pulse z-0" />
@@ -152,7 +152,7 @@ export const RecipeCard = ({ recipe, onClick, showSaveButton = true, showRemoveB
           </div>
         ) : null}
       </div>
-      <CardContent className="recipe-card-content flex-1 flex flex-col p-4 sm:p-6">
+      <CardContent className="recipe-card-content flex-1 flex flex-col p-4 sm:p-5">
         <div className="mb-3">
           <div className="mb-2">
             <span className="recipe-badge capitalize">{recipe.difficulty}</span>
@@ -164,16 +164,16 @@ export const RecipeCard = ({ recipe, onClick, showSaveButton = true, showRemoveB
             </div>
           )}
         </div>
-        <h3 className="recipe-card-title line-clamp-2 leading-snug">{recipe.name}</h3>
-        <p className="small-text mb-4 line-clamp-2 leading-relaxed">
+        <h3 className="recipe-card-title line-clamp-2 leading-snug !text-base sm:!text-lg">{onClick ? <button type="button" className="text-left font-bold hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700 rounded-sm" onClick={(e) => { e.stopPropagation(); onClick(); }}>{recipe.name}</button> : recipe.name}</h3>
+        <p className="small-text mb-4 line-clamp-2 leading-relaxed flex-1">
           {recipe.description}
         </p>
-        <div className="flex items-center justify-between small-text">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
           <span className="flex items-center gap-1">
-            🕐 {recipe.cookTime}
+            <Clock aria-hidden="true" className="h-4 w-4 shrink-0" /> {recipe.cookTime}
           </span>
           <span className="flex items-center gap-1">
-            🍽️ {recipe.cuisine}
+            <ChefHat aria-hidden="true" className="h-4 w-4 shrink-0" /> {recipe.cuisine}
           </span>
         </div>
         {showMealPlanButton && onMealPlanClick && (
