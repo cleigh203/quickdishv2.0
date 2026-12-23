@@ -27,7 +27,6 @@ import { toast } from "@/hooks/use-toast";
 import { format, isToday, isTomorrow, isPast, addDays, startOfDay } from "date-fns";
 import { useAuth } from "@/contexts/AuthContext";
 import { filterShoppingListByPantry } from "@/utils/pantryUtils";
-import { usePantryItems } from "@/hooks/usePantryItems";
 import { LoadingScreen } from "@/components/LoadingScreen";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -74,8 +73,12 @@ export const MealPlanTab = () => {
   currentOwner.current = user?.id;
   useEffect(() => { setDinnerDraft([]); setSavingDraft(false); }, [user?.id]);
   const { incrementTimesCooked } = useSavedRecipes();
-  const { replaceList } = useShoppingList();
-  const { fetchPantryItems, loading: pantryLoading } = usePantryItems();
+  const { appendItems, loading: shoppingLoading, saving: shoppingSaving, syncError: shoppingSyncError, forceSync: refreshShoppingList } = useShoppingList();
+  const [skipPantryMatches, setSkipPantryMatches] = useState(false);
+  const [addingGroceries, setAddingGroceries] = useState(false);
+  const [lastGroceryBatch, setLastGroceryBatch] = useState('');
+  const groceryLock = useRef(false);
+  useEffect(() => { setSkipPantryMatches(false); setAddingGroceries(false); setLastGroceryBatch(''); }, [user?.id]);
   const { generatedRecipes } = useGeneratedRecipes();
   const { verifiedRecipes } = useVerifiedRecipes();
   const [mealToDelete, setMealToDelete] = useState<{ id: string; name: string; date: string; type: string } | null>(null);
@@ -191,78 +194,57 @@ export const MealPlanTab = () => {
     return filtered;
   }, [sortedMealPlans]);
 
+  const groceryBatch = upcomingMeals.map(meal => meal.id).sort().join('|') + (skipPantryMatches ? '|skip' : '|all');
+
   const handleAddToShoppingList = async () => {
-    const ingredients: { item: string; amount: string; recipes: string[] }[] = [];
-
-    upcomingMeals.forEach(meal => {
-      const recipe = allAvailableRecipes.find(r => r.id === meal.recipe_id);
-      if (recipe) {
-        recipe.ingredients.forEach(ingredient => {
-          const existingItem = ingredients.find(i => 
-            i.item.toLowerCase() === ingredient.item.toLowerCase()
-          );
-          if (existingItem) {
-            if (!existingItem.recipes.includes(recipe.name)) {
-              existingItem.recipes.push(recipe.name);
-            }
-          } else {
-            ingredients.push({
-              item: ingredient.item,
-              amount: `${ingredient.amount || ''} ${ingredient.unit || ''}`.trim(),
-              recipes: [recipe.name],
-            });
-          }
-        });
+    if (!user || groceryLock.current) return;
+    groceryLock.current = true;
+    setAddingGroceries(true);
+    const owner = user.id;
+    try {
+      const ingredients: { item: string; amount: string; recipes: string[] }[] = [];
+      let missingRecipes = 0;
+      for (const meal of upcomingMeals) {
+        const recipe = allAvailableRecipes.find(r => r.id === (dbRecipesById[meal.recipe_id]?.recipe_id || meal.recipe_id));
+        const valid = recipe?.ingredients?.filter(ingredient => typeof ingredient.item === 'string' && ingredient.item.trim()) || [];
+        if (!recipe || !valid.length) { missingRecipes++; continue; }
+        for (const ingredient of valid) {
+          ingredients.push({ item: ingredient.item.trim(), amount: (ingredient.amount || '') + ' ' + (ingredient.unit || ''), recipes: [recipe.name] });
+        }
       }
-    });
-
-    // Filter out items already in pantry (with caching)
-    let itemsToAdd = ingredients;
-    let filteredCount = 0;
-    
-    if (user) {
-      const pantryItems = await fetchPantryItems();
-      
-      if (pantryItems.length > 0) {
-        const shoppingItems = ingredients.map((ing, idx) => ({
-          id: idx,
-          item: ing.item,
-          amount: ing.amount,
-          checked: false,
-          recipes: ing.recipes,
-        }));
-
-        const { filtered } = filterShoppingListByPantry(shoppingItems, pantryItems);
-        filteredCount = ingredients.length - filtered.length;
-        itemsToAdd = filtered.map(item => ({
-          item: item.item,
-          amount: item.amount || '',
-          recipes: item.recipes || [],
-        }));
+      if (!ingredients.length) {
+        toast({ title: 'No ingredients available', description: 'Recipe ingredients are still unavailable. Try again after your recipes load.' });
+        return;
       }
-    }
-
-    if (itemsToAdd.length > 0) {
-      // Replace entire shopping list to prevent old items from persisting
-      const newShoppingList = itemsToAdd.map((item, idx) => ({
-        id: Date.now() + idx,
-        item: item.item,
-        amount: item.amount || '', // Ensure amount is never undefined
-        checked: false,
-        recipes: item.recipes,
-      }));
-      await replaceList(newShoppingList);
-      toast({
-        title: "Success",
-        description: filteredCount > 0 
-          ? `${itemsToAdd.length} ingredients added (${filteredCount} already in pantry)`
-          : `${itemsToAdd.length} ingredients added to shopping list`,
-      });
-    } else if (filteredCount > 0) {
-      toast({
-        title: "All items in pantry",
-        description: "All ingredients are already in your pantry!",
-      });
+      let itemsToAdd = ingredients.map(item => ({ ...item, amount: item.amount.trim() }));
+      let filteredCount = 0;
+      if (skipPantryMatches) {
+        // Use this account's current pantry names. Names alone cannot verify available quantities.
+        const { data, error } = await supabase.from('profiles').select('pantry_items').eq('id', owner).single();
+        if (currentOwner.current !== owner) return;
+        if (error || !data) {
+          toast({ title: 'Pantry unavailable', description: 'Retry, or uncheck the pantry filter to include all ingredients.', variant: 'destructive' });
+          return;
+        }
+        const pantry = (data.pantry_items || []).filter(name => typeof name === 'string' && name.trim()).map((name, index) => ({ id: String(index), name, quantity: 1, unit: 'unit', category: 'other' as const, addedDate: new Date().toISOString() }));
+        const { filtered } = filterShoppingListByPantry(itemsToAdd.map((item, index) => ({ ...item, id: index, checked: false })), pantry);
+        filteredCount = itemsToAdd.length - filtered.length;
+        itemsToAdd = filtered.map(item => ({ item: item.item, amount: item.amount || '', recipes: item.recipes || [] }));
+      }
+      if (!itemsToAdd.length) {
+        toast({ title: 'Ingredients match pantry names', description: 'Check your available quantities, or disable the pantry filter before adding.' });
+        return;
+      }
+      if (currentOwner.current !== owner) return;
+      if (await appendItems(itemsToAdd) && currentOwner.current === owner) {
+        setLastGroceryBatch(groceryBatch);
+        toast({ title: 'Groceries added', description: 'Your existing list was kept. ' + (filteredCount ? filteredCount + ' ingredient entries matched pantry names. ' : '') + (missingRecipes ? missingRecipes + ' planned meals had unavailable ingredients. ' : '') + 'Review quantities before shopping.' });
+      }
+    } catch (error) {
+      if (currentOwner.current === owner) toast({ title: 'Groceries not added', description: 'Please check your connection and try again.', variant: 'destructive' });
+    } finally {
+      groceryLock.current = false;
+      if (currentOwner.current === owner) setAddingGroceries(false);
     }
   };
 
@@ -649,22 +631,28 @@ export const MealPlanTab = () => {
                 <h3 className="font-semibold">This Week's Meals</h3>
                 <p className="text-sm text-muted-foreground">{upcomingMeals.length} meals planned</p>
               </div>
+              <label className="flex items-center gap-2 mb-3 text-sm text-muted-foreground">
+                <input type="checkbox" checked={skipPantryMatches} onChange={event => setSkipPantryMatches(event.target.checked)} disabled={addingGroceries} />
+                Skip pantry name matches (check quantities)
+              </label>
+              {shoppingSyncError && <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-destructive" role="status">Shopping list needs to reconnect. <Button variant="outline" size="sm" onClick={() => refreshShoppingList()} disabled={shoppingLoading || shoppingSaving}>Retry sync</Button></div>}
+              {lastGroceryBatch === groceryBatch && <p className="mb-2 text-sm text-muted-foreground" role="status">This plan was added. Adding again increases quantities.</p>}
               <div className="flex gap-2 flex-wrap">
                 <Button 
                   onClick={handleAddToShoppingList} 
                   className="flex-1 bg-primary hover:bg-primary/90"
                   size="sm"
-                  disabled={pantryLoading}
+                  disabled={!user || shoppingLoading || shoppingSaving || addingGroceries || dinnerCatalogLoading || Boolean(shoppingSyncError)}
                 >
-                  {pantryLoading ? (
+                  {addingGroceries ? (
                     <>
                       <div className="w-4 h-4 mr-2 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      Checking pantry...
+                      Adding groceries...
                     </>
                   ) : (
                     <>
                       <ShoppingCart className="w-4 h-4 mr-2" />
-                      Add to Shopping List
+                      {lastGroceryBatch === groceryBatch ? 'Add groceries again' : 'Add to Shopping List'}
                     </>
                   )}
                 </Button>
