@@ -136,6 +136,12 @@ export const newGrocerySnapshotItems = (items: SharedGrocery[], current: Shoppin
   return items.filter(item => !names.has(item.item.trim().replace(/\s+/g, ' ').toLowerCase()));
 };
 
+export const parseManualGrocery = (name: string, quantity: string): { item: string; amount: string } | null => {
+  const item = name.trim().replace(/\s+/g, ' ');
+  const amount = quantity.trim().replace(/\s+/g, ' ');
+  return item && item.length <= 180 && amount.length <= 100 ? { item, amount } : null;
+};
+
 const Shopping = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -143,7 +149,8 @@ const Shopping = () => {
     shoppingList, 
     loading,
     saving,
-    appendItems, 
+    appendItems,
+    addItems,
     syncError, 
     toggleItem, 
     removeItem: removeFromList, 
@@ -169,11 +176,16 @@ const Shopping = () => {
   const [shareText, setShareText] = useState('');
   const [snapshotText, setSnapshotText] = useState('');
   const [importText, setImportText] = useState('');
+  const [manualName, setManualName] = useState('');
+  const [manualAmount, setManualAmount] = useState('');
+  const [manualAdding, setManualAdding] = useState(false);
+  const manualLock = useRef(false);
   const [importing, setImporting] = useState(false);
   const importLock = useRef(false);
   const parsedSnapshot = useMemo(() => importText.trim() ? parseGrocerySnapshot(importText) : null, [importText]);
   const importPreview = useMemo(() => parsedSnapshot ? newGrocerySnapshotItems(parsedSnapshot, shoppingList) : [], [parsedSnapshot, shoppingList]);
   const activeOwner = user?.id || null;
+  const checklistBlocked = Boolean(activeOwner && (loading || syncError));
   const shareOwnerRef = useRef(activeOwner);
   shareOwnerRef.current = activeOwner;
   const currentPricing = pricing.owner === activeOwner ? pricing : emptyPricing(activeOwner);
@@ -182,6 +194,9 @@ const Shopping = () => {
     setShareText('');
     setSnapshotText('');
     setImportText('');
+    setManualName('');
+    setManualAmount('');
+    setManualAdding(false);
     setImporting(false);
     setShowClearDialog(false);
     setPriceStorageFailed(false);
@@ -254,6 +269,26 @@ const Shopping = () => {
     } finally {
       importLock.current = false;
       if (shareOwnerRef.current === owner) setImporting(false);
+    }
+  };
+
+  const addManualGrocery = async () => {
+    const grocery = parseManualGrocery(manualName, manualAmount);
+    if (!grocery || manualLock.current || checklistBlocked || saving) return;
+    const owner = activeOwner;
+    manualLock.current = true;
+    setManualAdding(true);
+    try {
+      const entries = [grocery];
+      if (owner) {
+        if (!await appendItems(entries)) return;
+      } else addItems(entries);
+      if (shareOwnerRef.current !== owner) return;
+      setManualName(''); setManualAmount('');
+      if (owner) toast({ title: 'Grocery added to your list' });
+    } finally {
+      manualLock.current = false;
+      if (shareOwnerRef.current === owner) setManualAdding(false);
     }
   };
 
@@ -332,18 +367,18 @@ const Shopping = () => {
 
   const removeItem = (id: number) => {
     removeFromList(id);
-    toast({ title: "Removed from shopping list" });
+    setSwipedItemId(null);
   };
 
   const handleClearCompleted = () => {
     clearCompleted();
-    toast({ title: "Cleared completed items" });
+
   };
 
   const handleClearAll = () => {
     clearCompleted();
     setShowClearDialog(false);
-    toast({ title: "Completed groceries cleared" });
+
   };
 
   const handlePrint = () => {
@@ -622,6 +657,14 @@ const Shopping = () => {
           {/* Progress Bar */}
          </div>
 
+        <section className="mx-5 my-4 rounded-2xl border border-border bg-card p-4 space-y-3">
+          <h2 className="font-semibold text-lg">Add groceries</h2>
+          <form onSubmit={event => { event.preventDefault(); void addManualGrocery(); }} className="space-y-3">
+            <label className="block text-sm font-medium" htmlFor="manual-grocery-name">Item name<input id="manual-grocery-name" value={manualName} onChange={event => setManualName(event.target.value)} maxLength={180} required disabled={manualAdding || checklistBlocked} placeholder="e.g. Bananas" className="mt-1 block w-full rounded-xl border bg-background px-3 py-2" /></label>
+            <div className="flex items-end gap-2"><label className="flex-1 min-w-0 text-sm font-medium" htmlFor="manual-grocery-amount">Amount (optional)<input id="manual-grocery-amount" value={manualAmount} onChange={event => setManualAmount(event.target.value)} maxLength={100} disabled={manualAdding || checklistBlocked} placeholder="e.g. 2 lb" className="mt-1 block w-full rounded-xl border bg-background px-3 py-2" /></label><button type="submit" disabled={!manualName.trim() || manualAdding || checklistBlocked || saving} className="rounded-xl bg-emerald-700 text-white font-semibold px-4 py-2.5 disabled:opacity-50">{manualAdding ? 'Adding…' : 'Add item'}</button></div>
+            {saving && <p role="status" className="text-xs text-muted-foreground">Saving changes…</p>}
+          </form>
+        </section>
         {activeOwner && <section className="mx-5 my-4 rounded-2xl border border-border bg-card p-4 space-y-3">
           <details><summary className="cursor-pointer font-semibold">Household grocery sharing</summary>
             <p className="text-xs text-muted-foreground my-2">Send unchecked groceries to another QuickDish user. This creates a copy, not a live shared account.</p>
@@ -637,7 +680,7 @@ const Shopping = () => {
           <div className="px-5 py-12 text-center">
             <div className="text-6xl mb-4">🛒</div>
             <p className="text-gray-600 text-lg">
-              Your shopping list is empty. Add recipes with ingredients to get started!
+              Your shopping list is empty. Add groceries above or add ingredients from a recipe.
             </p>
           </div>
         ) : (
@@ -666,7 +709,7 @@ const Shopping = () => {
                   <li className="flex items-start">
                     <span className="mr-2">🛒</span>
                     <span>
-                      <strong>Instacart Delivery:</strong> Click the green button below to order everything online
+                      <strong>Instacart:</strong> Review current products and prices at your preferred store before you order
                     </span>
                   </li>
                 </ul>
@@ -680,7 +723,7 @@ const Shopping = () => {
                   <InstacartButton
                     onClick={handleShopOnline}
                     loading={creatingInstacartList}
-                    disabled={!displayList.some(item => !item.checked)}
+                    disabled={checklistBlocked || !displayList.some(item => !item.checked)}
                     className="w-full"
                   />
                 </Suspense>
@@ -777,9 +820,9 @@ const Shopping = () => {
               <>
                 {/* Select All Checkbox */}
                 <div className="bg-card px-5 py-4 border-b-2 border-border sticky top-0 z-20">
-                  <div 
+                  <button type="button" role="checkbox" aria-checked={isIndeterminate ? 'mixed' : isAllChecked} aria-label="Toggle all visible groceries" disabled={checklistBlocked}
                     onClick={handleSelectAll}
-                    className="flex items-center gap-3 cursor-pointer group"
+                    className="w-full flex items-center gap-3 cursor-pointer group text-left disabled:opacity-50"
                   >
                     <div
                       className={`
@@ -805,7 +848,7 @@ const Shopping = () => {
                     <span className="text-sm text-muted-foreground ml-auto">
                       {checkedItems}/{totalItems}
                     </span>
-                  </div>
+                  </button>
                 </div>
 
                 {/* Category Sections */}
@@ -843,7 +886,7 @@ const Shopping = () => {
                         onTouchEnd={() => handleTouchEnd(item.id)}
                       >
                         {/* Checkbox - 22px */}
-                        <div
+                        <button type="button" role="checkbox" aria-checked={item.checked} aria-label={item.item} disabled={checklistBlocked}
                           onClick={() => toggleItem(item.id)}
                           className={`
                             w-7 h-7 rounded-md border-2 flex items-center justify-center transition-all cursor-pointer flex-shrink-0
@@ -854,9 +897,9 @@ const Shopping = () => {
                           `}
                         >
                           {item.checked && (
-                            <span className="text-white text-base font-bold">✓</span>
+                            <span className="text-white text-base font-bold" aria-hidden="true">✓</span>
                           )}
-                        </div>
+                        </button>
                         
                         {/* Item Content */}
                         <div className="flex-1 min-w-0">
@@ -870,6 +913,7 @@ const Shopping = () => {
                             </div>
                           )}
                         </div>
+                        <button type="button" disabled={checklistBlocked} aria-label={'Remove ' + item.item} onClick={() => removeItem(item.id)} className="shrink-0 rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-50"><Trash2 size={18} aria-hidden="true" /></button>
                       </div>
                     </div>
                   ))}
@@ -882,6 +926,7 @@ const Shopping = () => {
               <div className="bg-card px-5 py-4 border-t-2 border-border">
                 <button
                   onClick={handleClearCompleted}
+                  disabled={checklistBlocked}
                   className="w-full h-11 bg-muted text-foreground rounded-xl font-medium hover:bg-muted/80 transition-all"
                 >
                   Clear Completed ({checkedItems})
@@ -921,6 +966,7 @@ const Shopping = () => {
             </AlertDialogCancel>
             <AlertDialogAction 
               onClick={handleClearAll}
+              disabled={checklistBlocked}
               className="bg-[#047857] text-white hover:bg-[#065f46]"
             >
               Clear Completed
