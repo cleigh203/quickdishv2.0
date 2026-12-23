@@ -55,9 +55,10 @@ interface Timer {
 interface CookingModeProps {
   recipe: Recipe;
   onExit: () => void;
+  servingNote?: string;
 }
 
-const CookingMode = ({ recipe, onExit }: CookingModeProps) => {
+const CookingMode = ({ recipe, onExit, servingNote }: CookingModeProps) => {
   const [currentStep, setCurrentStep] = useState(0);
   const [showFullRecipe, setShowFullRecipe] = useState(false);
   const [isListening, setIsListening] = useState(false);
@@ -356,7 +357,7 @@ const CookingMode = ({ recipe, onExit }: CookingModeProps) => {
     else if (cmd.includes('start') && (cmd.includes('recipe') || cmd.includes('cooking'))) {
       setCurrentStep(0);
       const instruction = recipe.instructions[0]?.replace(/^\d+\.\s*/, '').replace(/\[|\]/g, '') || '';
-      speakText(`Starting ${recipe.name}. Step 1. ${instruction}`);
+      speakText(`Starting ${recipe.name}. ${servingNote ? servingNote + ' ' : ''}Step 1. ${instruction}`);
     }
     else if (cmd.includes('repeat')) {
       const step = currentStepRef.current;
@@ -615,6 +616,7 @@ const CookingMode = ({ recipe, onExit }: CookingModeProps) => {
           </div>
         </div>
         <div className="flex-1 overflow-y-auto p-6">
+          {servingNote && <p role="note" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{servingNote}</p>}
           <div className="mb-8">
             <h3 className="text-2xl font-bold mb-4 text-[#047857]">Ingredients</h3>
             <ul className="space-y-2">
@@ -676,6 +678,7 @@ const CookingMode = ({ recipe, onExit }: CookingModeProps) => {
 
       {/* Step Content */}
       <div className="p-4 sm:p-6 md:p-8 bg-white flex-1 overflow-y-auto">
+        {servingNote && <p role="note" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{servingNote}</p>}
         <div className="flex items-center gap-3 mb-6">
           <div className="w-10 h-10 sm:w-12 sm:h-12 bg-[#047857] rounded-full flex items-center justify-center text-white text-xl sm:text-2xl font-bold shadow-md">
             {currentStep + 1}
