@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
@@ -16,66 +16,55 @@ interface SavedRecipe {
 export const useSavedRecipes = () => {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [savedRecipes, setSavedRecipes] = useState<SavedRecipe[]>([]);
+  const [savedRecipeState, setSavedRecipes] = useState<SavedRecipe[]>([]);
+  const userId = user?.id ?? null;
+  const activeUserRef = useRef<string | null>(userId);
+  activeUserRef.current = userId;
+  const generationRef = useRef(0);
+  const [savedOwner, setSavedOwner] = useState<string | null>(null);
+  const savedRecipes = userId && savedOwner === userId ? savedRecipeState : [];
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const fetchInProgressRef = useState({ current: false })[0];
   const saveInProgressRef = useState<{ current: Set<string> }>({ current: new Set() })[0];
   const debounceTimerRef = useState<{ current: NodeJS.Timeout | null }>({ current: null })[0];
-  const initialFetchDoneRef = useState({ current: false })[0];
 
-  // Fetch saved recipes on mount and when user changes
+
+  // Reset account-scoped state on every identity change; never reuse a guest's
+  // initial fetch flag or display results from a previous account.
   useEffect(() => {
-    if (user) {
-      // Only fetch on initial mount, not on every navigation
-      if (!initialFetchDoneRef.current) {
-        fetchSavedRecipes();
-        initialFetchDoneRef.current = true;
-      }
-      
-      // Set up realtime subscription with debouncing
-      const channel = supabase
-        .channel('saved-recipes-changes')
-        .on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'saved_recipes',
-            filter: `user_id=eq.${user.id}`
-          },
-          (payload) => {
-            console.log('Saved recipes changed:', payload);
-            
-            // Debounce refetch to prevent rapid-fire queries
-            if (debounceTimerRef.current) {
-              clearTimeout(debounceTimerRef.current);
-            }
-            
-            debounceTimerRef.current = setTimeout(() => {
-              // Only refetch if not already fetching and no save in progress
-              if (!fetchInProgressRef.current && saveInProgressRef.current.size === 0) {
-                fetchSavedRecipes();
-              }
-            }, 500); // 500ms debounce
-          }
-        )
-        .subscribe();
+    generationRef.current += 1;
+    const generation = generationRef.current;
+    setSavedRecipes([]);
+    setSavedOwner(userId);
+    setError(null);
+    fetchInProgressRef.current = false;
+    saveInProgressRef.current.clear();
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
 
-      return () => {
-        if (debounceTimerRef.current) {
-          clearTimeout(debounceTimerRef.current);
-        }
-        supabase.removeChannel(channel);
-      };
-    } else {
-      // COMMENTED OUT: No localStorage for guests - require authentication
-      // loadFromLocalStorage();
-      setSavedRecipes([]);
+    if (!userId) {
       setLoading(false);
-      initialFetchDoneRef.current = true;
+      return;
     }
-  }, [user]);
+
+    void fetchSavedRecipes();
+    const channel = supabase.channel(`saved-recipes-changes-${userId}`)
+      .on('postgres_changes', {
+        event: '*', schema: 'public', table: 'saved_recipes', filter: `user_id=eq.${userId}`
+      }, () => {
+        if (activeUserRef.current !== userId || generationRef.current !== generation) return;
+        if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = setTimeout(() => {
+          if (!fetchInProgressRef.current && saveInProgressRef.current.size === 0) void fetchSavedRecipes();
+        }, 500);
+      }).subscribe();
+
+    return () => {
+      generationRef.current += 1;
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      void supabase.removeChannel(channel);
+    };
+  }, [userId]);
 
   const loadFromLocalStorage = () => {
     // COMMENTED OUT: No localStorage recipe storage - only database for logged-in users
@@ -101,7 +90,10 @@ export const useSavedRecipes = () => {
   };
 
   const fetchSavedRecipes = async () => {
-    if (!user || fetchInProgressRef.current) return;
+    if (!user || activeUserRef.current !== user.id || fetchInProgressRef.current) return;
+    const accountId = user.id;
+    const generation = generationRef.current;
+    const isCurrent = () => activeUserRef.current === accountId && generationRef.current === generation;
 
     try {
       fetchInProgressRef.current = true;
@@ -114,21 +106,25 @@ export const useSavedRecipes = () => {
       );
 
       const fetchPromise = retryOperation(async () => {
-        const result = await supabase
-          .from('saved_recipes')
-          .select('id, recipe_id, notes, rating, times_cooked, saved_at')
-          .eq('user_id', user.id)
-          .order('saved_at', { ascending: false })
-          .limit(100); // Pagination: load first 100 recipes
-        
-        if (result.error) throw result.error;
-        return result;
-      }, 2, 1000); // Max 2 retries with 1s delay
+        const rows: SavedRecipe[] = [];
+        const pageSize = 200;
+        for (let offset = 0; ; offset += pageSize) {
+          const result = await supabase.from('saved_recipes')
+            .select('id, recipe_id, notes, rating, times_cooked, saved_at')
+            .eq('user_id', accountId)
+            .order('saved_at', { ascending: false }).order('id', { ascending: true })
+            .range(offset, offset + pageSize - 1);
+          if (result.error) throw result.error;
+          if (!isCurrent()) return [];
+          const page = (result.data || []) as SavedRecipe[];
+          rows.push(...page);
+          if (page.length < pageSize) return rows;
+        }
+      }, 2, 1000);
 
-      const { data, error } = await Promise.race([fetchPromise, timeoutPromise]) as any;
+      const data = await Promise.race([fetchPromise, timeoutPromise]) as SavedRecipe[];
+      if (!isCurrent()) return;
 
-      if (error) throw error;
-      
       // COMMENTED OUT: No localStorage merging - only database storage
       // Merge with any locally saved favorites (acts as a fallback if DB insert fails)
       let merged: SavedRecipe[] = data || [];
@@ -157,17 +153,20 @@ export const useSavedRecipes = () => {
       setSavedRecipes(merged);
       setError(null); // Clear any previous errors on success
     } catch (err: any) {
+      if (!isCurrent()) return;
       console.error('Error fetching saved recipes:', err);
       
-      // Don't show timeout errors to users - page loads fine with cached/retried data
-      // Only log for debugging
-      if (err.message !== 'Request timed out') {
+      if (err.message === 'Request timed out') {
+        setError('Saved recipes could not load. Please refresh to try again.');
+      } else {
         const errorInfo = handleSupabaseError(err);
         setError(errorInfo.description);
       }
     } finally {
-      setLoading(false);
-      fetchInProgressRef.current = false;
+      if (isCurrent()) {
+        setLoading(false);
+        fetchInProgressRef.current = false;
+      }
     }
   };
 
@@ -180,6 +179,11 @@ export const useSavedRecipes = () => {
       });
       return { success: false, message: 'Authentication required' };
     }
+
+    const accountId = user.id;
+    const generation = generationRef.current;
+    const isCurrent = () => activeUserRef.current === accountId && generationRef.current === generation;
+    if (!isCurrent()) return { success: false, message: 'Account changed' };
 
     // Prevent duplicate save attempts
     if (saveInProgressRef.current.has(recipeId)) {
@@ -230,6 +234,8 @@ export const useSavedRecipes = () => {
         }
       }
 
+      if (!isCurrent()) return { success: false, message: 'Account changed' };
+
       // Optimistically update local state immediately
       const newRecipe: SavedRecipe = {
         id: `temp-${recipeId}`,
@@ -240,11 +246,6 @@ export const useSavedRecipes = () => {
         saved_at: new Date().toISOString(),
       };
       setSavedRecipes(prev => [newRecipe, ...prev]);
-
-      toast({
-        title: "Saved!",
-        description: "Recipe added to favorites",
-      });
 
       // Add 8-second timeout for insert
       const timeoutPromise = new Promise((_, reject) =>
@@ -264,6 +265,10 @@ export const useSavedRecipes = () => {
       });
 
       await Promise.race([insertPromise, timeoutPromise]);
+      if (isCurrent()) {
+        toast({ title: "Saved!", description: "Recipe added to favorites" });
+        void fetchSavedRecipes();
+      }
 
       // COMMENTED OUT: No localStorage mirroring - only database storage
       // Mirror to localStorage as a safety net (does not affect server truth)
@@ -282,13 +287,17 @@ export const useSavedRecipes = () => {
       
       return { success: true };
     } catch (error: any) {
+      if (!isCurrent()) return { success: false, message: 'Account changed' };
       console.error('Failed to save recipe:', error);
       
       // Rollback optimistic update on error
       setSavedRecipes(prev => prev.filter(r => r.recipe_id !== recipeId));
       
-      // Don't show timeout errors
-      if (error.message !== 'Save timed out') {
+      // Always tell the user when a save could not be confirmed.
+      if (error.message === 'Save timed out') {
+        toast({ title: 'Save not confirmed', description: 'Refresh your saved recipes before trying again.', variant: 'destructive' });
+        void fetchSavedRecipes();
+      } else {
         // Show more specific error messages
         let errorMessage = "Try again?";
         if (error.code === '23505') {
@@ -312,7 +321,7 @@ export const useSavedRecipes = () => {
       }
       return { success: false, message: error.message || 'Failed to save' };
     } finally {
-      saveInProgressRef.current.delete(recipeId);
+      if (isCurrent()) saveInProgressRef.current.delete(recipeId);
     }
   };
 
@@ -336,13 +345,18 @@ export const useSavedRecipes = () => {
       return { success: false, message: 'Authentication required' };
     }
 
+    const accountId = user.id;
+    const generation = generationRef.current;
+    const isCurrent = () => activeUserRef.current === accountId && generationRef.current === generation;
+    if (!isCurrent()) return { success: false, message: 'Account changed' };
+
     // Prevent duplicate unsave attempts
     if (saveInProgressRef.current.has(recipeId)) {
       return { success: false, message: 'Operation in progress' };
     }
 
     // Store previous state for rollback
-    const previousRecipes = savedRecipes;
+    const previousRecipe = savedRecipes.find(r => r.recipe_id === recipeId);
     // COMMENTED OUT: No localStorage rollback - only database storage
     // Store previous localStorage for rollback (logged-in users mirror favorites for resilience)
     /*
@@ -361,11 +375,6 @@ export const useSavedRecipes = () => {
 
       // Optimistically remove from local state immediately
       setSavedRecipes(prev => prev.filter(r => r.recipe_id !== recipeId));
-
-      toast({
-        title: "Removed",
-        description: "Recipe removed from favorites",
-      });
 
       // COMMENTED OUT: No localStorage mirroring - only database storage
       // Also remove from localStorage mirror immediately so it isn't merged back on refetch
@@ -395,15 +404,20 @@ export const useSavedRecipes = () => {
       });
 
       await Promise.race([deletePromise, timeoutPromise]);
+      if (isCurrent()) {
+        toast({ title: "Removed", description: "Recipe removed from favorites" });
+        void fetchSavedRecipes();
+      }
 
       // Realtime subscription will confirm the deletion
       
       return { success: true };
     } catch (err: any) {
+      if (!isCurrent()) return { success: false, message: 'Account changed' };
       console.error('Error removing recipe:', err);
       
       // Rollback optimistic update on error
-      setSavedRecipes(previousRecipes);
+      setSavedRecipes(prev => previousRecipe && !prev.some(r => r.recipe_id === previousRecipe.recipe_id) ? [previousRecipe, ...prev] : prev);
       // COMMENTED OUT: No localStorage rollback - only database storage
       // Rollback localStorage mirror if we changed it
       /*
@@ -413,8 +427,10 @@ export const useSavedRecipes = () => {
       */
       
       const errorInfo = handleSupabaseError(err);
-      // Don't show timeout errors
-      if (err.message !== 'Delete timed out') {
+      if (err.message === 'Delete timed out') {
+        toast({ title: 'Removal not confirmed', description: 'Refresh your saved recipes before trying again.', variant: 'destructive' });
+        void fetchSavedRecipes();
+      } else {
         toast({
           title: errorInfo.title,
           description: errorInfo.description,
@@ -423,7 +439,7 @@ export const useSavedRecipes = () => {
       }
       return { success: false, message: errorInfo.description };
     } finally {
-      saveInProgressRef.current.delete(recipeId);
+      if (isCurrent()) saveInProgressRef.current.delete(recipeId);
     }
   };
 
