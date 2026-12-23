@@ -1,3 +1,5 @@
+import { parseExactQuantity, formatScaledQuantity } from "@/utils/recipeHelpers";
+
 interface ShoppingItem {
   id: number;
   item: string;
@@ -12,119 +14,76 @@ interface Ingredient {
   item: string;
 }
 
-/**
- * Parses amount string to extract number and unit
- * Handles fractions like "1/2" and decimals like "1.5"
- */
-const parseAmount = (amountStr: string): { value: number; unit: string } | null => {
-  if (!amountStr) return null;
-  
-  const cleaned = amountStr.trim();
-  
-  // Try to match number patterns: "1", "1.5", "1/2", "1 1/2"
-  const fractionMatch = cleaned.match(/^(\d+)?\s*(\d+)\/(\d+)/); // Matches "1/2" or "1 1/2"
-  const decimalMatch = cleaned.match(/^(\d+\.?\d*)/); // Matches "1" or "1.5"
-  
-  let value = 0;
-  let restOfString = cleaned;
-  
-  if (fractionMatch) {
-    // Handle fractions like "1/2" or "1 1/2"
-    const whole = fractionMatch[1] ? parseInt(fractionMatch[1]) : 0;
-    const numerator = parseInt(fractionMatch[2]);
-    const denominator = parseInt(fractionMatch[3]);
-    value = whole + numerator / denominator;
-    restOfString = cleaned.substring(fractionMatch[0].length).trim();
-  } else if (decimalMatch) {
-    // Handle decimals and whole numbers
-    value = parseFloat(decimalMatch[1]);
-    restOfString = cleaned.substring(decimalMatch[0].length).trim();
-  } else {
-    return null; // Can't parse number
-  }
-  
-  // Extract unit (everything after the number)
-  const unit = restOfString.trim();
-  
-  return { value, unit };
+/** Only merge explicit amounts with equivalent units. No implicit unit conversion. */
+const unitAliases: Record<string, string> = {
+  cup: 'cup', cups: 'cup', tsp: 'tsp', tsps: 'tsp', teaspoon: 'tsp', teaspoons: 'tsp',
+  tbsp: 'tbsp', tbsps: 'tbsp', tablespoon: 'tbsp', tablespoons: 'tbsp',
+  oz: 'oz', ounce: 'oz', ounces: 'oz', 'fl oz': 'fl oz', 'fluid ounce': 'fl oz', 'fluid ounces': 'fl oz',
+  lb: 'lb', lbs: 'lb', pound: 'lb', pounds: 'lb', g: 'g', gram: 'g', grams: 'g', kg: 'kg', kilogram: 'kg', kilograms: 'kg',
+  ml: 'ml', milliliter: 'ml', milliliters: 'ml', l: 'l', liter: 'l', liters: 'l',
+  clove: 'clove', cloves: 'clove', slice: 'slice', slices: 'slice', can: 'can', cans: 'can',
+  package: 'package', packages: 'package', piece: 'piece', pieces: 'piece', bunch: 'bunch', bunches: 'bunch',
+  pinch: 'pinch', pinches: 'pinch', head: 'head', heads: 'head', stalk: 'stalk', stalks: 'stalk',
+  stick: 'stick', sticks: 'stick', sprig: 'sprig', sprigs: 'sprig', unit: 'unit', units: 'unit',
 };
 
-/**
- * Deduplicates shopping list items by combining duplicate ingredients
- * Sums quantities when possible and merges recipe associations
- */
+const parseAmount = (amount: string): { value: number; unit: string; unitKey: string } | null => {
+  const parts = amount.trim().split(/\s+/);
+  for (let end = parts.length; end > 0; end--) {
+    const value = parseExactQuantity(parts.slice(0, end).join(' '));
+    if (value === null) continue;
+    const unit = parts.slice(end).join(' ');
+    const normalized = unit.toLowerCase().trim().replace(/\s+/g, ' ');
+    // Unitless counts only combine with unitless counts. Unknown/ambiguous descriptions are retained verbatim.
+    if (!normalized) return { value, unit, unitKey: '' };
+    const aliasKey = normalized.replace(/\./g, '');
+    const alias = Object.prototype.hasOwnProperty.call(unitAliases, aliasKey) ? unitAliases[aliasKey] : undefined;
+    if (alias) return { value, unit, unitKey: alias };
+    // Keep explicit package sizes distinct (e.g. 14-oz cans versus 28-oz cans).
+    if (/^\(\d+(?:\.\d+)?\s*(?:oz|g|ml|lb)\)\s*(?:cans?|packages?|bags?|boxes?)$/.test(normalized)) {
+      return { value, unit, unitKey: normalized.replace(/\s+/g, ' ') };
+    }
+    return null;
+  }
+  return null;
+};
+
+export const mergeGroceryAmounts = (a?: string, b?: string): string => {
+  if (!a?.trim()) return b?.trim() || '';
+  if (!b?.trim()) return a.trim();
+  type Part = { text: string; value?: number; unit?: string; unitKey?: string };
+  const combined: Part[] = [];
+  for (const text of [...a.split(/,\s+/), ...b.split(/,\s+/)].map(part => part.trim()).filter(Boolean)) {
+    const parsed = parseAmount(text);
+    const previous = parsed && combined.find(part => part.value !== undefined && part.unitKey === parsed.unitKey);
+    if (parsed && previous && previous.value !== undefined) {
+      const total = previous.value + parsed.value;
+      const display = formatScaledQuantity(total);
+      if (display) {
+        previous.value = total;
+        previous.text = display + (previous.unit ? ' ' + previous.unit : '');
+        continue;
+      }
+    }
+    combined.push(parsed ? { text, ...parsed } : { text });
+  }
+  return combined.map(part => part.text).join(', ');
+};
+
+/** Merge ingredient names, quantities and recipe associations without reviving completed purchases. */
 export const deduplicateShoppingList = (items: ShoppingItem[]): ShoppingItem[] => {
   const itemMap = new Map<string, ShoppingItem>();
-
   items.forEach(item => {
     const normalizedName = item.item.toLowerCase().trim();
-    
-    if (itemMap.has(normalizedName)) {
-      const existing = itemMap.get(normalizedName)!;
-      
-      // Combine recipes
-      const combinedRecipes = [
-        ...(existing.recipes || []),
-        ...(item.recipes || [])
-      ];
-      existing.recipes = [...new Set(combinedRecipes)];
-      
-      // Try to sum amounts if both have amounts
-      if (existing.amount && item.amount) {
-        const existingParsed = parseAmount(existing.amount);
-        const itemParsed = parseAmount(item.amount);
-        
-        if (existingParsed && itemParsed) {
-          // Check if units match (ignoring plural/singular differences)
-          const normalizeUnit = (u: string) => u.toLowerCase().replace(/s$/, '');
-          const existingUnit = normalizeUnit(existingParsed.unit);
-          const itemUnit = normalizeUnit(itemParsed.unit);
-          
-          if (existingUnit === itemUnit || !existingParsed.unit || !itemParsed.unit) {
-            // Units match or one is missing - sum the values
-            const total = existingParsed.value + itemParsed.value;
-            const unit = existingParsed.unit || itemParsed.unit;
-            
-            // Format nicely: use fractions if result is a common fraction
-            let displayValue: string;
-            if (total % 1 === 0) {
-              displayValue = total.toString();
-            } else if (total === 0.25) {
-              displayValue = '1/4';
-            } else if (total === 0.5) {
-              displayValue = '1/2';
-            } else if (total === 0.75) {
-              displayValue = '3/4';
-            } else if (total === 0.33 || total === 0.333) {
-              displayValue = '1/3';
-            } else if (total === 0.67 || total === 0.667) {
-              displayValue = '2/3';
-            } else {
-              displayValue = total.toFixed(2).replace(/\.?0+$/, '');
-            }
-            
-            existing.amount = unit ? `${displayValue} ${unit}` : displayValue;
-          } else {
-            // Units don't match - keep both
-            existing.amount = `${existing.amount}, ${item.amount}`;
-          }
-        } else {
-          // Can't parse - keep both
-          existing.amount = `${existing.amount}, ${item.amount}`;
-        }
-      } else if (item.amount && !existing.amount) {
-        // New item has amount, existing doesn't - use new
-        existing.amount = item.amount;
-      } else if (!item.amount && existing.amount) {
-        // Existing has amount, new doesn't - keep existing (already set)
-      }
-      
-      itemMap.set(normalizedName, existing);
-    } else {
-      itemMap.set(normalizedName, { ...item });
+    const existing = itemMap.get(normalizedName);
+    if (!existing || (existing.checked && !item.checked)) {
+      itemMap.set(normalizedName, item.recipes ? { ...item, recipes: [...item.recipes] } : { ...item });
+      return;
     }
+    if (!existing.checked && item.checked) return;
+    const recipes = [...new Set([...(existing.recipes || []), ...(item.recipes || [])])];
+    itemMap.set(normalizedName, { ...existing, recipes, amount: mergeGroceryAmounts(existing.amount, item.amount) });
   });
-
   return Array.from(itemMap.values());
 };
 
