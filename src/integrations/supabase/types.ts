@@ -197,6 +197,7 @@ export type Database = {
           is_premium: boolean
           last_generation_date: string | null
           learning_goals: string[] | null
+          pantry_details: Json | null
           pantry_items: string[] | null
           skill_level: string | null
           theme_preference: string | null
@@ -213,6 +214,7 @@ export type Database = {
           is_premium?: boolean
           last_generation_date?: string | null
           learning_goals?: string[] | null
+          pantry_details?: Json | null
           pantry_items?: string[] | null
           skill_level?: string | null
           theme_preference?: string | null
@@ -229,6 +231,7 @@ export type Database = {
           is_premium?: boolean
           last_generation_date?: string | null
           learning_goals?: string[] | null
+          pantry_details?: Json | null
           pantry_items?: string[] | null
           skill_level?: string | null
           theme_preference?: string | null
