@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useScrollToTop } from "@/hooks/useScrollToTop";
 import { Package, Plus, Search, Trash2, Minus, Camera, Barcode } from "lucide-react";
@@ -25,13 +25,74 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { PantryItem, PANTRY_CATEGORIES, PantryCategory } from "@/types/pantry";
-import { groupPantryByCategory, autoCategorizePantryItem, estimateExpirationDate, ingredientMatch } from "@/utils/pantryUtils";
+import { groupPantryByCategory, autoCategorizePantryItem, ingredientMatch } from "@/utils/pantryUtils";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { ManualBarcodeEntry } from "@/components/ManualBarcodeEntry";
 import { useProductLookup } from "@/hooks/useProductLookup";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { LoadingScreen } from "@/components/LoadingScreen";
+import { useAllRecipes } from "@/hooks/useAllRecipes";
+import type { Json } from "@/integrations/supabase/types";
+
+// The legacy name list stays authoritative for compatibility with older clients.
+const inventoryNameKey = (name: string) => name.trim().toLowerCase();
+const cleanText = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value.trim() : undefined;
+const cleanDate = (value: unknown): string | undefined => {
+  const text = cleanText(value);
+  if (!text || !/^\d{4}-\d{2}-\d{2}$/.test(text)) return undefined;
+  const date = new Date(text + 'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === text ? text : undefined;
+};
+export const availablePantryNames = (items: PantryItem[]): string[] => items.filter(item => item.quantity > 0).map(item => item.name.trim()).filter(Boolean);
+
+export const reconcilePantryDetails = (names: string[], details: unknown): PantryItem[] => {
+  const records: PantryItem[] = [];
+  const usedIds = new Set<string>();
+  if (Array.isArray(details)) for (const entry of details) {
+    if (!entry || typeof entry !== 'object') continue;
+    const raw = entry as Record<string, unknown>;
+    const name = cleanText(raw.name);
+    if (!name) continue;
+    let id = cleanText(raw.id) || 'pantry-detail-' + Date.now() + '-' + records.length;
+    if (usedIds.has(id)) id += '-' + records.length;
+    usedIds.add(id);
+    const date = cleanDate(raw.expiration_date) || cleanDate(raw.expiryDate);
+    const category = PANTRY_CATEGORIES.find(value => value.value === raw.category)?.value || autoCategorizePantryItem(name);
+    records.push({ id, name, category, quantity: typeof raw.quantity === 'number' && Number.isFinite(raw.quantity) && raw.quantity >= 0 ? raw.quantity : 1, unit: cleanText(raw.unit) || 'unit', expiration_date: date, expiryDate: date, date_added: cleanText(raw.date_added), addedDate: cleanText(raw.addedDate), barcode: cleanText(raw.barcode), location: cleanText(raw.location), image_url: cleanText(raw.image_url) });
+  }
+  const available = records.filter(item => item.quantity > 0);
+  const out: PantryItem[] = [];
+  for (const nameValue of names) {
+    const name = cleanText(nameValue);
+    if (!name) continue;
+    const index = available.findIndex(item => inventoryNameKey(item.name) === inventoryNameKey(name));
+    if (index >= 0) {
+      out.push({ ...available.splice(index, 1)[0], name });
+    } else {
+      const now = new Date().toISOString();
+      out.push({ id: 'pantry-legacy-' + Date.now() + '-' + out.length, name, quantity: 1, unit: 'unit', category: autoCategorizePantryItem(name), date_added: now, addedDate: now });
+    }
+  }
+  // Keep out-of-stock records for replenishing; they are excluded from the legacy available names.
+  out.push(...records.filter(item => item.quantity === 0));
+  return out;
+};
+
+const pantryCacheKey = (owner: string) => 'quickdish:pantry-details:' + owner;
+const readPantryCache = (owner: string): unknown => {
+  try { return JSON.parse(localStorage.getItem(pantryCacheKey(owner)) || 'null'); } catch { return null; }
+};
+const missingDetailsColumn = (error: { code?: string; message?: string } | null): boolean => Boolean(error && ['42703', 'PGRST204'].includes(error.code || '') && /pantry_details/i.test(error.message || ''));
+
+export const daysUntilPantryDate = (value?: string, today = new Date()): number | null => {
+  const text = cleanDate(value);
+  if (!text) return null;
+  const target = new Date(text + 'T00:00:00Z').getTime();
+  const current = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  return Math.round((target - current) / 86400000);
+};
+
 
 const Pantry = () => {
   const { user } = useAuth();
@@ -50,6 +111,15 @@ const Pantry = () => {
   const [pantryItems, setPantryItems] = useState<PantryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadedPantryOwner, setLoadedPantryOwner] = useState<string | null>(null);
+  const [inventoryMode, setInventoryMode] = useState<"cloud" | "device" | null>(null);
+  const [syncState, setSyncState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveRetry, setSaveRetry] = useState(0);
+  const saveChain = useRef<Promise<void>>(Promise.resolve());
+  const lastQueued = useRef<string | null>(null);
+  const revision = useRef(0);
+  const activeOwner = useRef(user?.id);
+  activeOwner.current = user?.id;
+  const { allRecipes: recipeCatalog, isLoading: catalogLoading } = useAllRecipes(Boolean(user));
   const [searchQuery, setSearchQuery] = useState("");
   const [filterCategory, setFilterCategory] = useState<string>("all");
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
@@ -66,58 +136,41 @@ const Pantry = () => {
   });
   const [editingItem, setEditingItem] = useState<PantryItem | null>(null);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
-  const [recipesReady, setRecipesReady] = useState(0);
 
-  // Load pantry items from Supabase on mount
+  // First load confirmed ingredient names and optional structured details.
   useEffect(() => {
     let active = true;
+    revision.current++;
+    lastQueued.current = null;
     setLoading(true);
     setLoadedPantryOwner(null);
+    setInventoryMode(null);
+    setSyncState('idle');
     setPantryItems([]);
     const loadPantryItems = async () => {
-      if (!user) {
-        setPantryItems([]);
-        setLoading(false);
-        return;
-      }
-
+      if (!user) { if (active) setLoading(false); return; }
       try {
-        console.log('🔄 Loading pantry items from database for user:', user.id);
-        
-        const { data, error } = await supabase
-          .from('profiles')
-          .select('pantry_items')
-          .eq('id', user.id)
-          .single();
-
-        console.log('📦 Raw pantry data from DB:', data);
-
-        if (error) throw error;
+        const response = await supabase.from('profiles').select('pantry_items, pantry_details').eq('id', user.id).single();
+        let mode: 'cloud' | 'device' = 'cloud';
+        let names: string[] = [];
+        let details: unknown;
+        if (missingDetailsColumn(response.error)) {
+          // All names still sync on a database that has not received the additive migration.
+          mode = 'device';
+          const legacy = await supabase.from('profiles').select('pantry_items').eq('id', user.id).single();
+          if (legacy.error) throw legacy.error;
+          names = legacy.data?.pantry_items || [];
+          details = readPantryCache(user.id);
+        } else {
+          if (response.error) throw response.error;
+          names = response.data?.pantry_items || [];
+          details = response.data?.pantry_details ?? readPantryCache(user.id);
+        }
         if (!active) return;
-
-        // Convert string array from DB to PantryItem objects
-        const items = (data?.pantry_items || []).map((name: string, index: number) => {
-          const now = new Date().toISOString();
-          return {
-            id: `pantry-${Date.now()}-${index}`,
-            name,
-            quantity: 1,
-            unit: 'unit',
-            category: autoCategorizePantryItem(name),
-            date_added: now,
-            addedDate: now,
-          };
-        });
-
-        console.log('✅ Loaded pantry items:', items.length, 'items');
-
-        // Debug: Show all pantry items and their categories
-        console.table(items.map(item => ({
-          name: item.name,
-          category: item.category,
-          categoryType: typeof item.category
-        })));
-
+        const items = reconcilePantryDetails(names, details);
+        // Do not write inventory merely because it was loaded or parsed.
+        lastQueued.current = JSON.stringify(items);
+        setInventoryMode(mode);
         setPantryItems(items);
         setLoadedPantryOwner(user.id);
       } catch (error) {
@@ -128,43 +181,41 @@ const Pantry = () => {
         if (active) setLoading(false);
       }
     };
-
-    loadPantryItems();
+    void loadPantryItems();
     return () => { active = false; };
   }, [user?.id]);
 
-  // Save pantry items to Supabase whenever they change
+  // Serialize saves so a slower request cannot overwrite a newer change on this device.
   useEffect(() => {
-    const savePantryItems = async () => {
-      if (!user || loading || loadedPantryOwner !== user.id) return; // Never overwrite inventory after an unsuccessful load.
-
+    if (!user || loading || loadedPantryOwner !== user.id || !inventoryMode) return;
+    const signature = JSON.stringify(pantryItems);
+    if (signature === lastQueued.current) return;
+    lastQueued.current = signature;
+    const owner = user.id;
+    const version = ++revision.current;
+    const snapshot = JSON.parse(signature) as PantryItem[];
+    const names = availablePantryNames(snapshot);
+    const mode = inventoryMode;
+    setSyncState('saving');
+    saveChain.current = saveChain.current.catch(() => undefined).then(async () => {
+      if (activeOwner.current !== owner || revision.current !== version) return;
       try {
-        // Convert PantryItem objects to simple string array for DB
-        const itemNames = pantryItems.map(item => item.name);
-        
-        console.log('💾 Saving pantry items to DB:', itemNames);
-
-        const { data, error } = await supabase
-          .from('profiles')
-          .update({ pantry_items: itemNames })
-          .eq('id', user.id)
-          .select();
-
-        if (error) throw error;
-
-        console.log('💾 Save result - success:', data);
+        const changes = mode === 'cloud' ? { pantry_items: names, pantry_details: JSON.parse(signature) as Json } : { pantry_items: names };
+        const { data, error } = await supabase.from('profiles').update(changes).eq('id', owner).select('id').single();
+        if (error || data?.id !== owner) throw error || new Error('Pantry save not confirmed');
+        // Use a separate per-account device cache only when remote structured storage is unavailable.
+        if (mode === 'device') localStorage.setItem(pantryCacheKey(owner), signature);
+        else { try { localStorage.removeItem(pantryCacheKey(owner)); } catch { /* optional cache cleanup */ } }
+        if (activeOwner.current === owner && revision.current === version) setSyncState('saved');
       } catch (error) {
-        console.error('❌ Error saving pantry items:', error);
-        toast({
-          title: "Error saving pantry",
-          description: "Your changes may not be saved. Please try again.",
-          variant: "destructive",
-        });
+        if (activeOwner.current !== owner || revision.current !== version) return;
+        console.error('Unable to save pantry:', error);
+        lastQueued.current = null;
+        setSyncState('error');
+        toast({ title: 'Pantry changes not fully saved', description: 'Keep this page open and retry the save.', variant: 'destructive' });
       }
-    };
-
-    savePantryItems();
-  }, [pantryItems, user, loading, loadedPantryOwner]);
+    });
+  }, [pantryItems, user?.id, loading, loadedPantryOwner, inventoryMode, saveRetry]);
 
   // Event handlers
   const handleAddItem = () => {
@@ -173,26 +224,30 @@ const Pantry = () => {
       return;
     }
 
+    const quantity = Number(newItem.quantity);
+    if (!newItem.quantity.trim() || !Number.isFinite(quantity) || quantity < 0) {
+      toast({ title: 'Enter a valid nonnegative quantity', variant: 'destructive' });
+      return;
+    }
+
     // Auto-categorize if category is 'other' or not set
     const category = newItem.category === 'other' || !newItem.category
       ? autoCategorizePantryItem(newItem.name.trim())
       : newItem.category;
 
-    // Use provided expiration date or estimate one
-    const expirationDate = newItem.expiration_date
-      ? new Date(newItem.expiration_date)
-      : estimateExpirationDate(newItem.name.trim(), category);
+    // Track a user-entered date, not an assumed food-safety expiration.
+    const expirationDate = cleanDate(newItem.expiration_date);
 
     const item: PantryItem = {
       id: `pantry-${Date.now()}-${Math.random()}`,
       name: newItem.name.trim(),
-      quantity: parseFloat(newItem.quantity) || 1,
-      unit: newItem.unit,
+      quantity,
+      unit: newItem.unit.trim() || "unit",
       category: category,
       date_added: new Date().toISOString(),
       addedDate: new Date().toISOString(), // Legacy support
-      expiration_date: expirationDate.toISOString().split('T')[0],
-      expiryDate: expirationDate.toISOString().split('T')[0], // Legacy support
+      expiration_date: expirationDate,
+      expiryDate: expirationDate, // Legacy support
       barcode: newItem.barcode || undefined,
     };
 
@@ -241,14 +296,19 @@ const Pantry = () => {
       return;
     }
 
+    const quantity = Number(newItem.quantity);
+    if (!newItem.quantity.trim() || !Number.isFinite(quantity) || quantity < 0) {
+      toast({ title: "Enter a valid nonnegative quantity", variant: "destructive" });
+      return;
+    }
     const updatedItem: PantryItem = {
       ...editingItem,
       name: newItem.name.trim(),
-      quantity: parseFloat(newItem.quantity) || 1,
-      unit: newItem.unit,
+      quantity,
+      unit: newItem.unit.trim() || "unit",
       category: newItem.category as PantryCategory,
-      expiration_date: newItem.expiration_date || undefined,
-      expiryDate: newItem.expiration_date || undefined, // Legacy support
+      expiration_date: cleanDate(newItem.expiration_date),
+      expiryDate: cleanDate(newItem.expiration_date), // Legacy support
       barcode: newItem.barcode || undefined,
     };
 
@@ -493,91 +553,19 @@ const Pantry = () => {
 
   const groupedItems = groupPantryByCategory(filteredItems);
 
-  // Calculate recipes ready
-  useEffect(() => {
-    calculateRecipesReady();
-  }, [pantryItems, user]);
-
-  const calculateRecipesReady = async () => {
-    if (!user) {
-      setRecipesReady(0);
-      return;
-    }
-
-    try {
-      // Fetch fresh pantry items from database (same as PantryRecipes.tsx)
-      const { data: pantryData } = await supabase
-        .from('profiles')
-        .select('pantry_items')
-        .eq('id', user.id)
-        .single();
-      
-      const pantryIngredients = pantryData?.pantry_items || [];
-      
-      if (pantryIngredients.length === 0) {
-        setRecipesReady(0);
-        return;
-      }
-
-      // Fetch recipes
-      const { data: recipes } = await supabase
-        .from('recipes')
-        .select('*');
-      
-      if (!recipes) {
-        setRecipesReady(0);
-        return;
-      }
-      
-      // Use the exact same logic as PantryRecipes.tsx
-      const ready: any[] = [];
-      
-      console.log('🔍 Pantry count - Checking recipes with pantry items:', pantryIngredients);
-      
-      recipes.forEach((recipe: any) => {
-        if (!recipe.ingredients || !Array.isArray(recipe.ingredients) || recipe.ingredients.length === 0) {
-          return; // Skip recipes with no ingredients
-        }
-        
-        const missingIngredients: string[] = [];
-        
-        recipe.ingredients.forEach((ing: any) => {
-          const ingName = ing.item || '';
-          if (!ingName) return;
-          
-          const hasIngredient = pantryIngredients.some(pantryItem => 
-            ingredientMatch(pantryItem, ingName)
-          );
-          
-          if (!hasIngredient) {
-            missingIngredients.push(ingName);
-          }
-        });
-        
-        // 100% match - ready to cook (same logic as PantryRecipes.tsx)
-        if (missingIngredients.length === 0) {
-          ready.push(recipe);
-          console.log(`✅ Found ready recipe: ${recipe.name}`);
-        } else {
-          console.log(`❌ Recipe "${recipe.name}" missing ${missingIngredients.length} ingredients:`, missingIngredients.slice(0, 3));
-        }
-      });
-      
-      console.log('📊 Pantry count calculation - Ready recipes:', ready.length, 'recipes:', ready.map((r: any) => r.name));
-      setRecipesReady(ready.length);
-    } catch (error) {
-      console.error('Error calculating recipes:', error);
-      setRecipesReady(0);
-    }
-  };
+  // Use the same shared catalog and current confirmed inventory, without refetching names on every edit.
+  const recipesReady = useMemo(() => {
+    if (loadedPantryOwner !== user?.id) return 0;
+    const names = availablePantryNames(pantryItems);
+    if (!names.length) return 0;
+    return recipeCatalog.filter(recipe => Array.isArray(recipe.ingredients) && recipe.ingredients.length > 0 && recipe.ingredients.every(ingredient => typeof ingredient?.item === 'string' && ingredient.item.trim() && names.some(name => ingredientMatch(name, ingredient.item)))).length;
+  }, [recipeCatalog, pantryItems, loadedPantryOwner, user?.id]);
 
   // Calculate stats
-  const totalItems = pantryItems.reduce((sum, item) => sum + item.quantity, 0);
+  const totalItems = pantryItems.filter(item => item.quantity > 0).length;
   const expiringSoon = pantryItems.filter(item => {
-    if (!item.expiration_date && !item.expiryDate) return false;
-    const expDate = new Date(item.expiration_date || item.expiryDate || '');
-    const daysUntil = Math.floor((expDate.getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
-    return daysUntil >= 0 && daysUntil <= 7;
+    const days = daysUntilPantryDate(item.expiration_date || item.expiryDate);
+    return item.quantity > 0 && days !== null && days >= 0 && days <= 7;
   }).length;
 
   // Helper function to get category icon
@@ -611,9 +599,7 @@ const Pantry = () => {
   // PantryItemCard component
   const PantryItemCard = ({ item }: { item: PantryItem }) => {
     const expDate = item.expiration_date || item.expiryDate;
-    const daysUntilExpiration = expDate
-      ? Math.floor((new Date(expDate).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24))
-      : null;
+    const daysUntilExpiration = daysUntilPantryDate(expDate);
 
     const expirationColor =
       daysUntilExpiration === null ? 'text-gray-500' :
@@ -634,9 +620,10 @@ const Pantry = () => {
           </div>
           {expDate && (
             <div className={`text-xs ${expirationColor} font-semibold`}>
-              ⏰ {daysUntilExpiration !== null && daysUntilExpiration <= 0 ? 'Expired' :
-                  daysUntilExpiration === 1 ? 'Expires tomorrow' :
-                  daysUntilExpiration !== null ? `Expires in ${daysUntilExpiration} days` : ''}
+              ⏰ {daysUntilExpiration !== null && daysUntilExpiration < 0 ? 'Date passed' :
+                  daysUntilExpiration === 0 ? 'Date is today' :
+                  daysUntilExpiration === 1 ? 'Date is tomorrow' :
+                  daysUntilExpiration !== null ? `Date in ${daysUntilExpiration} days` : ''}
             </div>
           )}
         </div>
@@ -696,6 +683,8 @@ const Pantry = () => {
       <div className="bg-white border-b border-gray-200 px-6 py-4">
         <h1 className="text-2xl font-bold text-gray-900">My Pantry</h1>
         <p className="text-sm text-gray-600">Track what you have, reduce waste</p>
+        {inventoryMode === "device" && <p className="mt-2 text-xs text-gray-700">Ingredient names sync to your account. Quantities, units, and dates are saved on this device until cloud inventory storage is available.</p>}
+        <div role="status" className="text-xs mt-2 text-gray-600">{syncState === "saving" ? "Saving changes…" : syncState === "saved" ? "Changes saved" : syncState === "error" ? <><span className="text-red-700">Changes not fully saved.</span> <button type="button" className="underline font-semibold text-emerald-800" onClick={() => { lastQueued.current = null; setSaveRetry(value => value + 1); }}>Retry save</button></> : null}</div>
       </div>
 
       {/* Search Bar */}
@@ -717,13 +706,13 @@ const Pantry = () => {
         <div className="bg-gradient-to-br from-[#047857] to-[#10b981] rounded-2xl p-6 text-white shadow-lg">
           <h2 className="text-xl font-bold mb-2">🎯 Cook With What You Have</h2>
           <p className="text-sm text-white/90 mb-4">
-            Find recipes you can make right now. No shopping needed!
+            Find ingredient matches; check amounts before cooking.
           </p>
           <button
             onClick={() => navigate('/pantry-recipes')}
             className="w-full bg-white text-[#047857] py-3 rounded-xl font-semibold hover:bg-gray-50 transition-colors"
           >
-            Show Me {recipesReady} Recipes →
+            {catalogLoading ? "Finding recipes…" : `Show me ${recipesReady} matching recipes →`}
           </button>
         </div>
       </div>
@@ -732,11 +721,11 @@ const Pantry = () => {
       <div className="grid grid-cols-3 gap-3 px-6 py-4">
         <div className="bg-white rounded-xl p-4 text-center shadow-sm">
           <div className="text-2xl font-bold text-[#047857]">{totalItems}</div>
-          <div className="text-xs text-gray-600 font-semibold">Total Items</div>
+          <div className="text-xs text-gray-600 font-semibold">In-stock items</div>
         </div>
         <div className="bg-white rounded-xl p-4 text-center shadow-sm">
           <div className="text-2xl font-bold text-[#047857]">{expiringSoon}</div>
-          <div className="text-xs text-gray-600 font-semibold">Expiring Soon</div>
+          <div className="text-xs text-gray-600 font-semibold">Dates in 7 days</div>
         </div>
         <div className="bg-white rounded-xl p-4 text-center shadow-sm">
           <div className="text-2xl font-bold text-[#047857]">{recipesReady}</div>
@@ -855,16 +844,15 @@ const Pantry = () => {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="expiration_date">Expiration Date (Optional)</Label>
+                  <Label htmlFor="expiration_date">Package date / reminder (optional)</Label>
                   <Input
                     id="expiration_date"
                     type="date"
                     value={newItem.expiration_date}
                     onChange={(e) => setNewItem(prev => ({ ...prev, expiration_date: e.target.value }))}
-                    min={new Date().toISOString().split('T')[0]}
                   />
                   <p className="text-xs text-muted-foreground">
-                    Leave blank to auto-estimate based on item type
+                    Optional: enter the package date you want to track.
                   </p>
                 </div>
               </div>
@@ -947,7 +935,7 @@ const Pantry = () => {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="edit-expiration_date">Expiration Date (Optional)</Label>
+              <Label htmlFor="edit-expiration_date">Package date / reminder (optional)</Label>
               <Input
                 id="edit-expiration_date"
                 type="date"
