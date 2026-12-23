@@ -49,6 +49,7 @@ const Pantry = () => {
 
   const [pantryItems, setPantryItems] = useState<PantryItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadedPantryOwner, setLoadedPantryOwner] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterCategory, setFilterCategory] = useState<string>("all");
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
@@ -67,20 +68,12 @@ const Pantry = () => {
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [recipesReady, setRecipesReady] = useState(0);
 
-  // Debug localStorage (even though we use Supabase)
-  useEffect(() => {
-    const pantryData = localStorage.getItem('pantry');
-    if (pantryData) {
-      const items = JSON.parse(pantryData);
-      const paprika = items.find(item => item.name.toLowerCase().includes('paprika'));
-      if (paprika) {
-        console.log('🌶️ Paprika in localStorage:', paprika);
-      }
-    }
-  }, []);
-
   // Load pantry items from Supabase on mount
   useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadedPantryOwner(null);
+    setPantryItems([]);
     const loadPantryItems = async () => {
       if (!user) {
         setPantryItems([]);
@@ -100,6 +93,7 @@ const Pantry = () => {
         console.log('📦 Raw pantry data from DB:', data);
 
         if (error) throw error;
+        if (!active) return;
 
         // Convert string array from DB to PantryItem objects
         const items = (data?.pantry_items || []).map((name: string, index: number) => {
@@ -125,21 +119,24 @@ const Pantry = () => {
         })));
 
         setPantryItems(items);
+        setLoadedPantryOwner(user.id);
       } catch (error) {
-        console.error('❌ Error loading pantry items:', error);
-        setPantryItems([]);
+        if (!active) return;
+        console.error('Error loading pantry items:', error);
+        toast({ title: 'Unable to load pantry', description: 'Refresh before editing your inventory.', variant: 'destructive' });
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
     loadPantryItems();
-  }, [user]);
+    return () => { active = false; };
+  }, [user?.id]);
 
   // Save pantry items to Supabase whenever they change
   useEffect(() => {
     const savePantryItems = async () => {
-      if (!user || loading) return; // Don't save during initial load
+      if (!user || loading || loadedPantryOwner !== user.id) return; // Never overwrite inventory after an unsuccessful load.
 
       try {
         // Convert PantryItem objects to simple string array for DB
@@ -167,7 +164,7 @@ const Pantry = () => {
     };
 
     savePantryItems();
-  }, [pantryItems, user, loading]);
+  }, [pantryItems, user, loading, loadedPantryOwner]);
 
   // Event handlers
   const handleAddItem = () => {
@@ -349,12 +346,12 @@ const Pantry = () => {
       console.log('Platform:', isNative ? 'NATIVE' : 'WEB');
       
       if (!isNative) {
-        console.log('❌ Not native - showing manual entry');
-        toast({
-          title: "Camera not available",
-          description: "Barcode scanning only works on mobile app"
-        });
-        setIsManualBarcodeOpen(true);
+        if (navigator.mediaDevices?.getUserMedia) {
+          setIsScannerOpen(true);
+        } else {
+          toast({ title: 'Camera unavailable', description: 'You can still enter a product barcode manually.' });
+          setIsManualBarcodeOpen(true);
+        }
         return;
       }
 
@@ -792,6 +789,7 @@ const Pantry = () => {
             {/* Scan Barcode Button */}
             <Button
               onClick={handleScanBarcode}
+              disabled={lookingUpProduct}
               variant="outline"
               className="w-full"
             >
@@ -981,23 +979,13 @@ const Pantry = () => {
       {/* Barcode Scanner */}
         <BarcodeScanner
           open={isScannerOpen}
-          onOpenChange={(open) => {
-            setIsScannerOpen(open);
-            // If scanner closes without scanning, automatically offer manual entry
-            if (!open && !scannedBarcode) {
-              setIsManualBarcodeOpen(true);
-            }
-          }}
+          onOpenChange={setIsScannerOpen}
           onScan={(barcode) => {
             setIsScannerOpen(false);
-            handleBarcodeScan(barcode);
+            void handleBarcodeScan(barcode);
           }}
           onError={() => {
             setIsScannerOpen(false);
-            toast({
-              title: "Scanner unavailable",
-              description: "Enter barcode manually instead",
-            });
             setIsManualBarcodeOpen(true);
           }}
         />
@@ -1044,6 +1032,7 @@ const Pantry = () => {
       {/* Add Item Button - Fixed at bottom */}
       <button
         onClick={() => setIsAddDialogOpen(true)}
+        disabled={loadedPantryOwner !== user?.id || loading}
         className="fixed bottom-32 right-6 w-14 h-14 bg-gradient-to-br from-[#047857] to-[#10b981] text-white rounded-full shadow-xl flex items-center justify-center text-2xl font-bold hover:scale-110 transition-transform z-40"
       >
         +
