@@ -79,3 +79,65 @@ export const formatIngredient = (ingredient: {
   return [amount, unit, item].filter(Boolean).join(' ');
 };
 
+
+
+/** Parse a complete culinary quantity only; never guess at package sizes or descriptions. */
+export const parseExactQuantity = (amount: string | number | undefined): number | null => {
+  const fractions: Record<string, string> = { '¼': '1/4', '½': '1/2', '¾': '3/4', '⅐': '1/7', '⅑': '1/9', '⅒': '1/10', '⅓': '1/3', '⅔': '2/3', '⅕': '1/5', '⅖': '2/5', '⅗': '3/5', '⅘': '4/5', '⅙': '1/6', '⅚': '5/6', '⅛': '1/8', '⅜': '3/8', '⅝': '5/8', '⅞': '7/8' };
+  const normalized = String(amount ?? '').replace(/[¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]/g, glyph => ' ' + fractions[glyph]).replace(/⁄/g, '/').trim();
+  const fraction = normalized.match(/^(?:(\d+)\s+)?(\d+)\s*\/\s*(\d+)$/);
+  if (fraction) {
+    const denominator = Number(fraction[3]);
+    const value = Number(fraction[1] || 0) + Number(fraction[2]) / denominator;
+    return denominator > 0 && Number.isFinite(value) ? value : null;
+  }
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(normalized)) return null;
+  const value = Number(normalized);
+  return Number.isFinite(value) ? value : null;
+};
+
+/** Preserve readable mixed fractions where exact; otherwise use a precise decimal. */
+export const formatScaledQuantity = (value: number): string => {
+  if (!Number.isFinite(value) || value < 0) return '';
+  if (Math.abs(value - Math.round(value)) < 1e-9) return String(Math.round(value));
+  const whole = Math.floor(value);
+  const remainder = value - whole;
+  for (const denominator of [2, 3, 4, 5, 6, 8, 10, 12, 16]) {
+    const numerator = Math.round(remainder * denominator);
+    if (numerator > 0 && numerator < denominator && Math.abs(remainder - numerator / denominator) < 1e-6) {
+      return (whole ? whole + ' ' : '') + numerator + '/' + denominator;
+    }
+  }
+  const rounded = Number(value.toFixed(4));
+  return String(rounded || value);
+};
+
+export const scaleIngredientAmount = (amount: string | number | undefined, multiplier: number): string => {
+  const original = String(amount ?? '');
+  if (!Number.isFinite(multiplier) || multiplier <= 0 || multiplier === 1) return original;
+  const simple = parseExactQuantity(original);
+  if (simple !== null) return formatScaledQuantity(simple * multiplier) || original;
+  const range = original.trim().split(/\s*(?:[-–—]|\bto\b)\s*/i);
+  if (range.length === 2) {
+    const low = parseExactQuantity(range[0]);
+    const high = parseExactQuantity(range[1]);
+    if (low !== null && high !== null && high >= low) {
+      const start = formatScaledQuantity(low * multiplier);
+      const end = formatScaledQuantity(high * multiplier);
+      if (start && end) return start + '–' + end;
+    }
+  }
+  return original; // e.g. 'to taste', 'as needed', '2 (14 oz)' — require human review.
+};
+
+export const getBaseServings = (servings: unknown): number | null => {
+  if (typeof servings !== 'number' && (typeof servings !== 'string' || !servings.trim())) return null;
+  const count = Number(servings);
+  return Number.isSafeInteger(count) && count >= 1 ? count : null;
+};
+
+export const scaleRecipeServings = <T extends { servings: number; ingredients: { amount: string; unit: string; item: string }[] }>(recipe: T, target: number): T => {
+  const base = getBaseServings(recipe.servings);
+  if (!base || !getBaseServings(target) || target === base || !Array.isArray(recipe.ingredients)) return recipe;
+  return { ...recipe, servings: target, ingredients: recipe.ingredients.map(ingredient => ({ ...ingredient, amount: scaleIngredientAmount(ingredient.amount, target / base) })) };
+};
