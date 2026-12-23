@@ -4,7 +4,8 @@ import { Recipe } from '@/types/recipe';
 import { retryOperation } from '@/utils/errorHandling';
 
 // Cache version - increment this to force all users to refresh
-const CACHE_VERSION = 'v3';
+const CACHE_VERSION = 'v4';
+const PAGE_SIZE = 500;
 const CACHE_KEY = `all_recipes_cache_${CACHE_VERSION}`;
 const CACHE_DURATION = 60000; // 1 minute for testing (was 1 hour)
 
@@ -51,7 +52,7 @@ export const useAllRecipes = (enabled = true) => {
         return;
       }
 
-      if (!force && sharedPromise) {
+      if (sharedPromise) {
         const data = await sharedPromise;
         setAllRecipes(data);
         setIsLoading(false);
@@ -60,39 +61,48 @@ export const useAllRecipes = (enabled = true) => {
 
       setIsLoading(true);
 
-      const fetchPromise = retryOperation(async () => {
-        const { data, error } = await supabase
-          .from('recipes')
-          .select('recipe_id, name, description, cook_time, prep_time, difficulty, servings, ingredients, instructions, cuisine, image_url, tags, category, nutrition, verified')
-          .order('name')
-          .abortSignal(AbortSignal.timeout(10000)); // 10 second timeout
-
-        if (error) throw error;
-        return data;
-      }, 2, 1000);
-
+      // Share the final normalized Recipe objects, never raw database rows.
+      const fetchPromise = (async (): Promise<Recipe[]> => {
+        const catalog: Recipe[] = [];
+        let offset = 0;
+        while (true) {
+          const data = await retryOperation(async () => {
+            const { data, error } = await supabase
+              .from('recipes')
+              .select('recipe_id, name, description, cook_time, prep_time, difficulty, servings, ingredients, instructions, cuisine, image_url, tags, category, nutrition, verified')
+              .order('name', { ascending: true })
+              .order('recipe_id', { ascending: true })
+              .range(offset, offset + PAGE_SIZE - 1)
+              .abortSignal(AbortSignal.timeout(10000));
+            if (error) throw error;
+            return data;
+          }, 2, 1000);
+          const transformedPage: Recipe[] = (data || []).map((dbRecipe) => ({
+            id: dbRecipe.recipe_id,
+            name: dbRecipe.name,
+            description: dbRecipe.description || '',
+            cookTime: dbRecipe.cook_time || '30 mins',
+            prepTime: dbRecipe.prep_time || '15 mins',
+            difficulty: dbRecipe.difficulty || 'Medium',
+            servings: dbRecipe.servings || 4,
+            ingredients: (Array.isArray(dbRecipe.ingredients) ? dbRecipe.ingredients : []) as any[],
+            instructions: (Array.isArray(dbRecipe.instructions) ? dbRecipe.instructions : []) as string[],
+            cuisine: dbRecipe.cuisine || 'International',
+            category: dbRecipe.category || 'Other',
+            image: dbRecipe.image_url,
+            imageUrl: dbRecipe.image_url,
+            tags: dbRecipe.tags || [],
+            nutrition: dbRecipe.nutrition,
+            isVerified: Boolean(dbRecipe.verified),
+          }));
+          catalog.push(...transformedPage);
+          if (!data || data.length < PAGE_SIZE) break;
+          offset += PAGE_SIZE;
+        }
+        return catalog;
+      })();
       sharedPromise = fetchPromise;
-
-      const data = await fetchPromise;
-
-      const transformedRecipes: Recipe[] = (data || []).map((dbRecipe) => ({
-        id: dbRecipe.recipe_id,
-        name: dbRecipe.name,
-        description: dbRecipe.description || '',
-        cookTime: dbRecipe.cook_time || '30 mins',
-        prepTime: dbRecipe.prep_time || '15 mins',
-        difficulty: dbRecipe.difficulty || 'Medium',
-        servings: dbRecipe.servings || 4,
-        ingredients: (Array.isArray(dbRecipe.ingredients) ? dbRecipe.ingredients : []) as any[],
-        instructions: (Array.isArray(dbRecipe.instructions) ? dbRecipe.instructions : []) as string[],
-        cuisine: dbRecipe.cuisine || 'International',
-        category: dbRecipe.category || 'Other',
-        image: dbRecipe.image_url,
-        imageUrl: dbRecipe.image_url,
-        tags: dbRecipe.tags || [],
-        nutrition: dbRecipe.nutrition,
-        isVerified: Boolean(dbRecipe.verified),
-      }));
+      const transformedRecipes = await fetchPromise;
 
       sharedRecipes = transformedRecipes;
       sharedTimestamp = Date.now();
