@@ -38,7 +38,8 @@ export const useShoppingList = () => {
   const { toast } = useToast();
   const [shoppingList, setShoppingListState] = useState<ShoppingItem[]>([]);
   const visibleItemsRef = useRef<ShoppingItem[]>([]);
-  const setShoppingList = useCallback((items: ShoppingItem[]) => { visibleItemsRef.current = items; setShoppingListState(items); }, []);
+  const visibleOwnerRef = useRef(user?.id);
+  const setShoppingList = useCallback((items: ShoppingItem[]) => { visibleItemsRef.current = items; visibleOwnerRef.current = activeUserRef.current; setShoppingListState(items); }, []);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [listId, setListId] = useState<string | null>(null);
@@ -53,6 +54,7 @@ export const useShoppingList = () => {
   const activeUserRef = useRef(user?.id);
   activeUserRef.current = user?.id;
   const refreshRequiredRef = useRef(false);
+  const exclusiveSaveRef = useRef(false);
   const scopeRef = useRef({ owner: user?.id });
   if (scopeRef.current.owner !== user?.id) scopeRef.current = { owner: user?.id };
 
@@ -307,6 +309,7 @@ export const useShoppingList = () => {
     fetchInProgressRef.current = false;
     isSavingRef.current = false;
     refreshRequiredRef.current = false;
+    exclusiveSaveRef.current = false;
     setSaving(false);
     setShoppingList([]);
     setListId(null);
@@ -355,7 +358,7 @@ export const useShoppingList = () => {
 
   // Keep side effects out of React's state updater (which may run more than once).
   const updateShoppingList = useCallback((updater: (prev: ShoppingItem[]) => ShoppingItem[]) => {
-    if (user && (refreshRequiredRef.current || !listId || cacheRef.current?.owner !== user.id || cacheRef.current.listId !== listId)) {
+    if (user && (exclusiveSaveRef.current || refreshRequiredRef.current || !listId || cacheRef.current?.owner !== user.id || cacheRef.current.listId !== listId)) {
       toast({ title: 'Refresh your shopping list first', description: 'Force Sync before making more changes.', variant: 'destructive' });
       return;
     }
@@ -396,6 +399,7 @@ export const useShoppingList = () => {
     const targetListId = listId;
     const normalize = (name: string) => name.trim().toLowerCase();
     isSavingRef.current = true;
+    exclusiveSaveRef.current = true;
     setSaving(true);
     try {
       const { data, error } = await supabase.from('shopping_lists')
@@ -433,7 +437,7 @@ export const useShoppingList = () => {
       }
       return false;
     } finally {
-      if (scopeRef.current === scope && activeUserRef.current === owner) { isSavingRef.current = false; setSaving(false); }
+      if (scopeRef.current === scope && activeUserRef.current === owner) { isSavingRef.current = false; exclusiveSaveRef.current = false; setSaving(false); }
     }
   }, [user, listId, toast]);
 
@@ -466,10 +470,38 @@ export const useShoppingList = () => {
     updateShoppingList(() => newList);
   }, [updateShoppingList]);
 
-  // Replacing the list uses the same guarded save path as ordinary edits.
+  // Explicit replacement is also conditional and reports a confirmed save.
   const replaceList = useCallback(async (newList: ShoppingItem[]) => {
-    setList(deduplicateShoppingList(newList));
-  }, [setList]);
+    if (!user) { setList(newList); return; }
+    const base = cacheRef.current;
+    if (!listId || !base || base.owner !== user.id || base.listId !== listId || refreshRequiredRef.current || isSavingRef.current || pendingUpdateRef.current || fetchInProgressRef.current) {
+      toast({ title: 'Shopping list not ready', description: 'Wait for syncing or Force Sync, then try again.', variant: 'destructive' });
+      return;
+    }
+    const scope = scopeRef.current;
+    isSavingRef.current = true;
+    exclusiveSaveRef.current = true;
+    setSaving(true);
+    try {
+      const items = deduplicateShoppingList(newList);
+      let update = supabase.from('shopping_lists').update({ items: items as any, updated_at: shoppingRevision(base.updatedAt) }).eq('id', listId).eq('user_id', user.id);
+      update = base.updatedAt == null ? update.is('updated_at', null) : update.eq('updated_at', base.updatedAt);
+      const { data: saved, error } = await update.select('id, updated_at').maybeSingle();
+      if (error) throw error;
+      if (!saved || saved.id !== listId) throw shoppingConflict();
+      if (scopeRef.current !== scope) return;
+      cacheRef.current = { ...base, items, updatedAt: saved.updated_at ?? null, timestamp: Date.now() };
+      setShoppingList(items);
+      setSyncError(null);
+    } catch (error) {
+      if (scopeRef.current !== scope) return;
+      refreshRequiredRef.current = true;
+      setSyncError(error instanceof Error && error.message === 'shopping-list-conflict' ? 'conflict' : 'error');
+      toast({ title: 'Replacement could not be confirmed', description: 'Force Sync before trying again.', variant: 'destructive' });
+    } finally {
+      if (scopeRef.current === scope) { isSavingRef.current = false; exclusiveSaveRef.current = false; setSaving(false); }
+    }
+  }, [user, listId, toast, setList, setShoppingList]);
 
   // Force sync
   const forceSync = useCallback(async () => {
@@ -482,8 +514,8 @@ export const useShoppingList = () => {
   }, [fetchShoppingList, toast]);
 
   return {
-    shoppingList,
-    loading,
+    shoppingList: visibleOwnerRef.current === user?.id ? shoppingList : [],
+    loading: loading || visibleOwnerRef.current !== user?.id,
     saving,
     syncError,
     addItems,
