@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense } from "react";
+import { useState, useEffect, useMemo, useRef, lazy, Suspense } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { ArrowLeft, Heart, ShoppingCart, Plus, Minus, ChefHat, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -31,7 +31,7 @@ import { useMealPlan } from "@/hooks/useMealPlan";
 import { LoadingScreen } from "@/components/LoadingScreen";
 import { RecipeAIChatDialog } from "@/components/RecipeAIChatDialog";
 import { filterShoppingListByPantry } from "@/utils/pantryUtils";
-import { usePantryItems } from "@/hooks/usePantryItems";
+import { formatIngredient, getBaseServings, scaleRecipeServings } from "@/utils/recipeHelpers";
 // ShoppingGuide temporarily removed - will use Kroger/Instacart API when ready
 // import { StoreSelection } from "@/components/StoreSelection";
 // import { ShoppingGuide } from "@/components/ShoppingGuide";
@@ -56,14 +56,28 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
   const { requirePremium, showPremiumModal, setShowPremiumModal, modalFeature: premiumFeature } = usePremiumCheck();
   const { recipes: allRecipes } = useRecipes();
   const { isSaved, saveRecipe, unsaveRecipe, savedRecipes, updateRecipeNotes } = useSavedRecipes();
-  const { addItems } = useShoppingList();
+  const { appendItems, loading: shoppingLoading, saving: shoppingSaving, syncError: shoppingSyncError, forceSync: refreshShoppingList } = useShoppingList();
   const { addMealPlan } = useMealPlan();
   const { generatedRecipes } = useGeneratedRecipes();
   const { verifiedRecipes, isLoading: isLoadingVerified } = useVerifiedRecipes();
-  const { fetchPantryItems } = usePantryItems();
   const [recipe, setRecipe] = useState<Recipe | null>(null);
   const [isLoadingRecipe, setIsLoadingRecipe] = useState(true);
-  const [servingMultiplier, setServingMultiplier] = useState(1);
+  const [portionChoice, setPortionChoice] = useState<{ recipeId: string; count: number } | null>(null);
+  const [skipPantryMatches, setSkipPantryMatches] = useState(false);
+  const [addingGroceries, setAddingGroceries] = useState(false);
+  const [lastGroceryBatch, setLastGroceryBatch] = useState('');
+  const groceryLock = useRef(false);
+  const currentOwner = useRef(user?.id);
+  currentOwner.current = user?.id;
+  const baseServings = recipe && !recipe.id?.startsWith('custom-') ? getBaseServings(recipe.servings) : null;
+  const adjustedServings = baseServings && portionChoice && portionChoice.recipeId === recipe?.id ? portionChoice.count : baseServings;
+  const adjustedRecipe = useMemo(() => recipe && adjustedServings ? scaleRecipeServings(recipe, adjustedServings) : recipe, [recipe, adjustedServings]);
+  const servingNote = baseServings && adjustedServings && adjustedServings !== baseServings
+    ? 'Ingredients adjusted for ' + adjustedServings + ' servings. Instructions are written for ' + baseServings + '; review any quantities within steps, package sizes, cookware and cooking times. Amounts such as to taste or unclear measurements stay unchanged.'
+    : undefined;
+  const groceryBatch = (recipe?.id || '') + '|' + (adjustedServings || 'original') + '|' + skipPantryMatches;
+  useEffect(() => { setPortionChoice(null); setLastGroceryBatch(''); }, [recipe?.id]);
+  useEffect(() => { setSkipPantryMatches(false); setAddingGroceries(false); setLastGroceryBatch(''); }, [user?.id]);
   const [cookingMode, setCookingMode] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [notesDialogOpen, setNotesDialogOpen] = useState(false);
@@ -271,48 +285,45 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
   };
 
   const addToShoppingList = async () => {
-    if (!recipe) return;
-    
-    if (!requireAuth('add recipes to your shopping list')) return;
-    
-    // Convert recipe ingredients to shopping items format
-    const newItems = ingredientsToShoppingItems(recipe.ingredients, recipe.name);
-    
-    // Filter out items already in pantry (with caching)
-    let itemsToAdd = newItems;
-    let filteredCount = 0;
-    
-    const pantryItems = await fetchPantryItems();
-    
-    if (pantryItems.length > 0) {
-      const shoppingItems = newItems.map((item, idx) => ({
-        ...item,
-        id: idx,
-        checked: false,
-      }));
-
-      const { filtered } = filterShoppingListByPantry(shoppingItems, pantryItems);
-      filteredCount = newItems.length - filtered.length;
-      itemsToAdd = newItems.filter(item => 
-        filtered.some(f => f.item === item.item)
-      );
-    }
-    
-    // Add to shopping list via hook
-    if (itemsToAdd.length > 0) {
-      addItems(itemsToAdd);
-      
-      toast({
-        title: "Added to shopping list! 🛒",
-        description: filteredCount > 0
-          ? `${itemsToAdd.length} ingredients added (${filteredCount} already in pantry)`
-          : `${recipe.name} ingredients added`,
-      });
-    } else if (filteredCount > 0) {
-      toast({
-        title: "All items in pantry! ✨",
-        description: "All ingredients are already in your pantry",
-      });
+    if (!adjustedRecipe || groceryLock.current) return;
+    if (!requireAuth('add recipes to your shopping list') || !user) return;
+    const owner = user.id;
+    groceryLock.current = true;
+    setAddingGroceries(true);
+    try {
+      const valid = (adjustedRecipe.ingredients || []).filter(ing => typeof ing.item === 'string' && ing.item.trim());
+      let itemsToAdd = ingredientsToShoppingItems(valid, adjustedRecipe.name);
+      if (!itemsToAdd.length) {
+        toast({ title: 'No ingredients to add', description: 'This recipe is missing ingredient details.' });
+        return;
+      }
+      let filteredCount = 0;
+      if (skipPantryMatches) {
+        const { data, error } = await supabase.from('profiles').select('pantry_items').eq('id', owner).single();
+        if (currentOwner.current !== owner) return;
+        if (error || !data) {
+          toast({ title: 'Pantry unavailable', description: 'Retry, or disable the pantry filter to add all ingredients.', variant: 'destructive' });
+          return;
+        }
+        const pantry = (data.pantry_items || []).filter(name => typeof name === 'string' && name.trim()).map((name, index) => ({ id: String(index), name, quantity: 1, unit: 'unit', category: 'other' as const, addedDate: new Date().toISOString() }));
+        const { filtered } = filterShoppingListByPantry(itemsToAdd, pantry);
+        filteredCount = itemsToAdd.length - filtered.length;
+        itemsToAdd = filtered.map(item => ({ ...item, amount: item.amount || '', recipes: item.recipes || [] }));
+      }
+      if (!itemsToAdd.length) {
+        toast({ title: 'Ingredients match pantry names', description: 'Check available quantities or disable the filter to add them.' });
+        return;
+      }
+      if (currentOwner.current !== owner) return;
+      if (await appendItems(itemsToAdd) && currentOwner.current === owner) {
+        setLastGroceryBatch(groceryBatch);
+        toast({ title: 'Added to shopping list', description: 'Existing groceries kept. ' + (baseServings ? 'Ingredients for ' + adjustedServings + ' servings. ' : '') + (filteredCount ? filteredCount + ' entries matched pantry names. ' : '') + 'Review quantities before shopping.' });
+      }
+    } catch {
+      if (currentOwner.current === owner) toast({ title: 'Groceries not added', description: 'Check your connection and try again.', variant: 'destructive' });
+    } finally {
+      groceryLock.current = false;
+      if (currentOwner.current === owner) setAddingGroceries(false);
     }
   };
 
@@ -353,7 +364,7 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
     });
 
     try {
-      await generateRecipePDF(recipe, currentSavedRecipe?.notes);
+      await generateRecipePDF(adjustedRecipe || recipe, [servingNote, currentSavedRecipe?.notes].filter(Boolean).join("\n\n") || undefined);
       
       toast({
         title: "PDF downloaded! 📄",
@@ -472,12 +483,10 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
   if (cookingMode) {
     return (
       <Suspense fallback={<LoadingScreen message="Preparing cooking mode..." delay={0} />}>
-        <CookingMode recipe={recipe} onExit={() => setCookingMode(false)} />
+        <CookingMode recipe={adjustedRecipe || recipe} servingNote={servingNote} onExit={() => setCookingMode(false)} />
       </Suspense>
     );
   }
-
-  const adjustedServings = recipe.servings * servingMultiplier;
 
   return (
     <div className="min-h-screen pb-32">
@@ -618,65 +627,42 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
               </div>
               <div className="info-card">
                 <p className="text-2xl font-bold text-primary">
-                  {recipe.id?.startsWith('custom-') ? 'Custom' : adjustedServings}
+                  {recipe.id?.startsWith('custom-') ? 'Custom' : adjustedServings ?? '—'}
                 </p>
                 <p className="small-text">Servings</p>
               </div>
             </div>
 
-            {/* Hide serving adjustment for custom recipes */}
-            {!recipe.id?.startsWith('custom-') && (
-              <div className="flex items-center justify-center gap-4 mb-6">
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => setServingMultiplier(Math.max(0.5, servingMultiplier - 0.5))}
-                >
-                  <Minus className="h-4 w-4" />
-                </Button>
-                <span className="text-lg font-semibold">Adjust Servings</span>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => setServingMultiplier(servingMultiplier + 0.5)}
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
+            {baseServings && adjustedServings !== null && (
+              <div className="mb-6 rounded-2xl border border-border p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div><p className="font-semibold">Adjust servings</p><p className="text-sm text-muted-foreground">Original recipe: {baseServings}</p></div>
+                  <div className="flex items-center gap-3">
+                    <Button type="button" variant="outline" size="icon" aria-label="Decrease servings" disabled={adjustedServings <= 1} onClick={() => setPortionChoice({ recipeId: recipe.id, count: Math.max(1, adjustedServings - 1) })}><Minus className="h-4 w-4" /></Button>
+                    <span aria-live="polite" className="min-w-6 text-center font-bold tabular-nums">{adjustedServings}</span>
+                    <Button type="button" variant="outline" size="icon" aria-label="Increase servings" disabled={adjustedServings >= Math.max(50, baseServings)} onClick={() => setPortionChoice({ recipeId: recipe.id, count: Math.min(Math.max(50, baseServings), adjustedServings + 1) })}><Plus className="h-4 w-4" /></Button>
+                  </div>
+                </div>
+                {servingNote && <><p className="mt-3 text-sm text-muted-foreground" role="note">{servingNote}</p><Button type="button" size="sm" variant="link" className="px-0" onClick={() => setPortionChoice(null)}>Reset to original servings</Button></>}
               </div>
             )}
 
             <div className="mb-6">
               <h2 className="text-3xl font-bold mb-4 text-black">Ingredients</h2>
               <ul className="space-y-2">
-                {recipe.ingredients?.map((ing, index) => {
-                  // Always show complete ingredient with measurements
-                  const ingredientText = `${ing.amount} ${ing.unit} ${ing.item}`.trim();
-                  
-                  // Smart ingredient scaling
-                  const adjustIngredientAmount = (text: string) => {
-                    return text.replace(/(\d+\.?\d*)/g, (match) => {
-                      const num = parseFloat(match);
-                      const scaled = (num * servingMultiplier).toFixed(1).replace('.0', '');
-                      return scaled;
-                    });
-                  };
-                  
-                  return (
-                    <li key={index} className="flex items-start text-black">
-                      <span className="w-5 h-5 mr-3 mt-0.5 flex-shrink-0">
-                        <Checkbox className="w-5 h-5 rounded border-2 border-input checked:bg-primary checked:border-primary transition-all" />
-                      </span>
-                      <span>{adjustIngredientAmount(ingredientText)}</span>
-                    </li>
-                  );
-                })}
+                {(adjustedRecipe || recipe).ingredients?.map((ing, index) => (
+                  <li key={recipe.id + '-' + index} className="flex items-start text-black">
+                    <span className="w-5 h-5 mr-3 mt-0.5 flex-shrink-0"><Checkbox aria-label={'Mark ' + ing.item + ' as prepared'} className="w-5 h-5 rounded border-2 border-input checked:bg-primary checked:border-primary transition-all" /></span>
+                    <span>{formatIngredient(ing)}</span>
+                  </li>
+                ))}
               </ul>
-              <Button
-                onClick={addToShoppingList}
-                className="w-full h-12 mt-4 bg-primary hover:bg-primary/90 hidden"
-              >
+              <label className="mt-4 flex items-center gap-2 text-sm text-muted-foreground"><input type="checkbox" checked={skipPantryMatches} onChange={event => setSkipPantryMatches(event.target.checked)} disabled={addingGroceries} />Skip pantry name matches (check quantities)</label>
+              {shoppingSyncError && <div role="status" className="flex flex-wrap gap-2 items-center mt-3 text-sm text-destructive">Shopping list needs to reconnect. <Button type="button" variant="outline" size="sm" onClick={() => refreshShoppingList()} disabled={shoppingLoading || shoppingSaving}>Retry sync</Button></div>}
+              {lastGroceryBatch === groceryBatch && <p role="status" className="mt-2 text-sm text-muted-foreground">Ingredients added. Adding again increases quantities.</p>}
+              <Button type="button" onClick={addToShoppingList} disabled={shoppingLoading || shoppingSaving || addingGroceries || Boolean(shoppingSyncError)} className="w-full h-12 mt-4 bg-primary hover:bg-primary/90">
                 <ShoppingCart className="mr-2 h-5 w-5" />
-                Add to Shopping List
+                {addingGroceries ? 'Adding groceries…' : lastGroceryBatch === groceryBatch ? 'Add groceries again' : 'Add to Shopping List'}
               </Button>
             </div>
 
@@ -806,7 +792,7 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
               <div className="flex-1 text-left">
                 <div className="font-semibold text-foreground">Add to Meal Plan</div>
                 <div className="text-sm text-muted-foreground">
-                  {user ? 'Schedule this meal' : 'Sign in to plan meals'}
+                  {user ? (servingNote ? 'Schedule using original recipe servings' : 'Schedule this meal') : 'Sign in to plan meals'}
                 </div>
               </div>
             </button>
@@ -818,6 +804,7 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
                 setMenuOpen(false);
               }}
               className="w-full flex items-center gap-4 p-4 rounded-xl hover:bg-accent border-b border-border"
+              disabled={shoppingLoading || shoppingSaving || addingGroceries || Boolean(shoppingSyncError)}
               data-menu-shopping
             >
               <div className="w-10 h-10 bg-orange-50 dark:bg-orange-950/30 rounded-full flex items-center justify-center text-xl">
@@ -825,7 +812,7 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
               </div>
               <div className="flex-1 text-left">
                 <div className="font-semibold text-foreground">Add to Shopping List</div>
-                <div className="text-sm text-muted-foreground">Add all ingredients</div>
+                <div className="text-sm text-muted-foreground">{adjustedServings ? 'Add ingredients for ' + adjustedServings + ' servings' : 'Add ingredients'}</div>
               </div>
             </button>
             
