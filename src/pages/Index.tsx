@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, lazy, Suspense, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useSmartNavigation } from "@/hooks/useSmartNavigation";
-import { Search, TrendingUp, Sparkles, HelpCircle, Mic, MicOff, Play, FastForward, Rewind, RotateCcw, Timer, CheckCircle, X, Heart } from "lucide-react";
+import { Search, TrendingUp, Sparkles, HelpCircle, Mic, MicOff, Play, FastForward, Rewind, RotateCcw, Timer, CheckCircle, X, Heart, CalendarDays, ShoppingCart, ChevronRight } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useRecipes } from "@/contexts/RecipesContext";
 import { useSavedRecipes } from "@/hooks/useSavedRecipes";
@@ -355,151 +355,51 @@ const Index = () => {
   }, [searchQuery, allRecipes, filters]);
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-emerald-50 via-white to-emerald-50 pb-24">
-      {/* Top Header */}
-      <div className="bg-white border-b border-gray-100 px-6 py-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 flex items-center justify-center">
-              <img src="/logo.png" alt="QuickDish" className="w-full h-full object-contain" />
-            </div>
-            <div className="text-2xl font-bold text-gray-900">QuickDish</div>
-          </div>
-          
-          {/* Help Button */}
-          <button
-            onClick={() => setShowHelp(true)}
-            className="w-10 h-10 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center transition-colors"
-          >
-            <HelpCircle size={20} className="text-gray-700" />
+    <div className="min-h-screen bg-[#faf8f3] text-[#20362d] pb-36">
+      <header className="border-b border-[#e6e4da] bg-white/95">
+        <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-4 px-4 py-3 sm:px-8">
+          <button type="button" onClick={() => { setSearchQuery(""); setSelectedRecipe(null); window.scrollTo(0, 0); }} className="flex items-center gap-2.5 text-left rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700" aria-label="QuickDish home">
+            <img src="/logo.png" alt="" className="h-10 w-10 object-contain" />
+            <span className="text-xl font-extrabold tracking-tight text-[#173e2e]">QuickDish<span className="text-[#b96b36]">.</span></span>
           </button>
-        </div>
-      </div>
-
-      {/* Greeting */}
-      <div className="px-6 pt-8 pb-6">
-        <h1 className="text-3xl font-bold text-gray-900 mb-2">
-          {greeting.title}, {firstName}! 👋
-        </h1>
-        <p className="text-gray-600 text-base">
-          {greeting.question}
-        </p>
-      </div>
-
-      {/* Hero Search Section */}
-      <div className="px-6 mb-8">
-        <div className="bg-gradient-to-br from-[#047857] to-[#065f46] rounded-2xl p-6 shadow-xl relative overflow-hidden">
-          {/* Decorative circle */}
-          <div className="absolute -right-24 -bottom-24 w-96 h-96 bg-white/10 rounded-full" />
-          
-          <div className="relative z-10">
-            <h2 className="text-2xl font-bold text-white mb-2">
-              What's inside your fridge?
-            </h2>
-            
-            <p className="text-white/95 mb-5 text-base">
-              Have a specific dish in mind? Or just ingredients?
-            </p>
-            
-            {/* Search Input */}
-            <div className="relative">
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && setSearchQuery(searchQuery)}
-                placeholder="Search here"
-                className="w-full px-5 py-3 pr-40 sm:pr-36 md:pr-36 rounded-xl text-base border-0 focus:ring-4 focus:ring-white/30 focus:outline-none placeholder-gray-400"
-              />
-              
-              {/* Voice Button */}
-              {voiceSupported && (
-                <button
-                  onClick={toggleVoiceSearch}
-                  className={`absolute right-9 sm:right-16 md:right-20 top-1/2 -translate-y-1/2 w-10 h-10 rounded-lg flex items-center justify-center transition-all ${
-                    isListening 
-                      ? 'bg-red-500 text-white animate-pulse' 
-                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                  }`}
-                >
-                  {isListening ? <MicOff size={20} /> : <Mic size={20} />}
-                </button>
-              )}
-              
-              {/* Clear/Search Button */}
-              {searchQuery.trim() ? (
-                <button
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 bg-white text-[#047857] p-2 rounded-lg hover:bg-green-50 transition-colors text-lg font-bold w-10 h-10"
-                >
-                  ×
-                </button>
-              ) : (
-                <button
-                  onClick={() => setSearchQuery(searchQuery)}
-                  disabled={loading}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 bg-white text-[#047857] p-2 rounded-lg hover:bg-green-50 transition-colors text-lg font-bold disabled:opacity-50 w-10 h-10"
-                >
-                  →
-                </button>
-              )}
-            </div>
-            
-            {/* Listening Indicator */}
-            {isListening && (
-              <div className="mt-3 flex items-center gap-2 text-white/90 text-sm">
-                <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse"></div>
-                <span>Listening... Speak your ingredients</span>
-              </div>
-            )}
+          <div className="flex items-center gap-2 sm:gap-4">
+            <button type="button" onClick={() => navigate('/generate')} className="hidden rounded-lg px-3 py-2 text-sm font-semibold text-[#365344] hover:bg-emerald-50 sm:block">Explore recipes</button>
+            {!user && <button type="button" onClick={() => navigate('/auth')} className="rounded-full bg-[#174b37] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#23644b]">Sign in</button>}
+            <button type="button" aria-label="Help and cooking tips" onClick={() => setShowHelp(true)} className="flex h-10 w-10 items-center justify-center rounded-full border border-[#dfe4dc] text-[#174b37] hover:bg-emerald-50"><HelpCircle size={20} /></button>
           </div>
         </div>
-      </div>
-
-      {/* Stats Bar - Only show when not searching */}
-      {!searchQuery.trim() && (
-        <>
-          <div className="px-6 mb-8">
-            <div className="bg-white rounded-2xl shadow-md p-4 grid grid-cols-3 gap-3">
-              <div className="text-center">
-                <div className="text-2xl mb-1">🎤</div>
-                <div className="text-xs font-semibold text-gray-900 leading-tight">Voice Control</div>
-                <div className="text-[10px] text-gray-500">Hands-free cooking</div>
-              </div>
-              <div className="text-center border-x border-gray-200">
-                <div className="text-2xl mb-1">📋</div>
-                <div className="text-xs font-semibold text-gray-900 leading-tight">Recipe Meal Plans</div>
-                <div className="text-[10px] text-gray-500">Custom made</div>
-              </div>
-              <div className="text-center">
-                <div className="text-2xl mb-1">📱</div>
-                <div className="text-xs font-semibold text-gray-900 leading-tight">500+ Recipes</div>
-                <div className="text-[10px] text-gray-500">Chef Curated</div>
-              </div>
-            </div>
+      </header>
+      <main className="mx-auto max-w-[1240px] px-4 pt-6 sm:px-8 sm:pt-10">
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <p className="mb-1 text-sm font-semibold text-[#597263]">{greeting.title}, {firstName}!</p>
+            <h1 className="font-serif text-3xl font-bold leading-tight tracking-tight text-[#173e2e] sm:text-5xl">What's cooking today?</h1>
           </div>
-
-          {/* AI Tip Card */}
-          <div className="px-6 mb-8">
-            <div className="bg-gradient-to-br from-[#047857] to-[#065f46] rounded-xl p-5 text-white shadow-lg relative overflow-hidden">
-              <div className="flex items-start gap-3">
-                <div className="text-3xl">✨</div>
-                <div>
-                  <h3 className="font-bold text-base mb-1">Can't find a recipe?</h3>
-                  <p className="text-sm text-white/90 leading-relaxed">
-                    Just type your ingredients in the search bar above and we'll create a custom AI recipe for you.
-                  </p>
-                </div>
-              </div>
+          <p className="text-sm text-[#65766a] sm:text-base">{greeting.question}</p>
+        </div>
+        <section className="relative mb-6 overflow-hidden rounded-[1.75rem] bg-[#174b37] shadow-sm md:grid md:grid-cols-[1.2fr_0.8fr]" aria-label="Find a recipe">
+          <div className="relative z-10 flex min-w-0 flex-col justify-center p-6 text-white sm:p-9 lg:p-12">
+            <h2 className="mb-3 font-serif text-3xl font-bold leading-tight sm:text-4xl">Dinner starts with what you have.</h2>
+            <p className="mb-6 max-w-lg text-sm leading-relaxed text-[#dbe9df] sm:text-base">Search for a dish or add the ingredients in your kitchen. Find a delicious recipe, or create something new with AI.</p>
+            <div className="flex items-center gap-2 rounded-2xl bg-white p-2 text-[#173e2e] shadow-sm focus-within:ring-2 focus-within:ring-[#d9ae73]">
+              <Search size={21} aria-hidden="true" className="ml-2 shrink-0 text-[#527361]" />
+              <input type="search" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Try chicken, rice, or pasta…" aria-label="Search by recipe name or ingredients" className="min-w-0 flex-1 bg-transparent px-1 py-3 text-base text-[#173e2e] outline-none placeholder:text-[#73887c]" />
+              {voiceSupported && <button type="button" aria-label={isListening ? 'Stop voice search' : 'Start voice search'} aria-pressed={isListening} onClick={toggleVoiceSearch} className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-colors ${isListening ? 'bg-red-100 text-red-700' : 'bg-[#edf4ee] text-[#174b37] hover:bg-emerald-100'}`}>{isListening ? <MicOff size={20} /> : <Mic size={20} />}</button>}
+              {searchQuery.trim() && <button type="button" aria-label="Clear search" onClick={() => setSearchQuery("")} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#174b37] hover:bg-[#edf4ee]"><X size={20} /></button>}
             </div>
+            {isListening && <p role="status" className="mt-3 flex items-center gap-2 text-sm text-white"><span className="h-2 w-2 rounded-full bg-red-300 animate-pulse" />Listening… speak your ingredients</p>}
+            {!searchQuery.trim() && <div className="mt-5 flex flex-wrap items-center gap-2"><span className="mr-1 text-xs font-semibold text-[#dbe9df]">Try:</span>{['Chicken', 'Pasta', 'Rice'].map((term) => <button type="button" key={term} onClick={() => setSearchQuery(term)} className="rounded-full border border-white/30 px-3 py-1.5 text-sm font-medium text-white hover:bg-white/15">{term}</button>)}</div>}
           </div>
-        </>
-      )}
+          {featuredRecipes[0] && (featuredRecipes[0].imageUrl || featuredRecipes[0].image) ? <button type="button" onClick={() => setSelectedRecipe(featuredRecipes[0])} aria-label={`View ${featuredRecipes[0].name}`} className="relative hidden min-h-[330px] overflow-hidden text-left md:block"><img src={getRecipeImage(featuredRecipes[0], import.meta.env.DEV)} alt={featuredRecipes[0].name} className="absolute inset-0 h-full w-full object-cover" /><div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent p-7 pt-20"><p className="text-xs font-semibold uppercase tracking-wide text-white/90">Today's inspiration</p><p className="mt-1 text-xl font-bold text-white">{featuredRecipes[0].name}</p></div></button> : <div aria-hidden="true" className="hidden min-h-[330px] bg-gradient-to-br from-[#426d51] to-[#d6ab69] md:block" />}
+        </section>
+        {!searchQuery.trim() && <section aria-label="Quick actions" className="mb-9 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {[{ icon: Sparkles, title: 'Explore recipes', description: 'Discover something delicious', path: '/generate' }, { icon: CalendarDays, title: 'Plan your meals', description: 'Organize your week', path: '/saved' }, { icon: ShoppingCart, title: 'Shopping list', description: 'Keep groceries organized', path: '/shopping' }].map(({ icon: Icon, title, description, path }) => <button type="button" key={path} onClick={() => navigate(path)} className="flex min-w-0 items-center gap-3 rounded-2xl border border-[#e8e3d8] bg-white p-4 text-left transition hover:border-[#a3bcaa] hover:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#eaf1e8] text-[#174b37]"><Icon size={22} /></span><span className="min-w-0 flex-1"><span className="block text-sm font-bold text-[#173e2e]">{title}</span><span className="block text-xs leading-relaxed text-[#65766a]">{description}</span></span><ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-[#71917d]" /></button>)}
+        </section>}
 
       {/* Search Results or Trending Recipes */}
       {searchQuery.trim() ? (
-        <div className="px-6 mb-8">
-          <div className="flex items-center justify-between mb-4">
+        <div className="mb-9">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-2">
               <Search className="text-[#047857]" size={24} />
               <h2 className="text-2xl font-bold text-gray-900">
@@ -646,13 +546,13 @@ const Index = () => {
           )}
 
           {isLoadingRecipes ? (
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5">
               {[1, 2, 3, 4, 5, 6].map((i) => (
                 <div key={i} className="bg-gray-200 rounded-2xl h-48 animate-pulse" />
               ))}
             </div>
           ) : filteredRecipes.length > 0 ? (
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5">
                 {filteredRecipes.map((recipe) => (
                 <div
                   key={recipe.id}
@@ -660,9 +560,9 @@ const Index = () => {
                     console.log('🔵 MOUSEDOWN - scroll:', window.scrollY);
                   }}
                   onClick={() => setSelectedRecipe(recipe)}
-                  className="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-xl transition-all active:scale-95 border border-gray-100 cursor-pointer"
+                  className="bg-white rounded-2xl overflow-hidden border border-[#e8e3d8] hover:border-[#a3bcaa] shadow-sm hover:shadow-md transition-all cursor-pointer"
                 >
-                  <div className="relative h-40 bg-white flex items-center justify-center overflow-hidden rounded-t-2xl">
+                  <div className="relative aspect-[4/3] bg-[#ecf1e9] flex items-center justify-center overflow-hidden rounded-t-2xl">
                     {recipe.imageUrl || recipe.image ? (
                       <img
                         src={getRecipeImage(recipe, import.meta.env.DEV)}
@@ -696,8 +596,8 @@ const Index = () => {
                       </div>
                     )}
                   </div>
-                  <div className="p-3">
-                    <h3 className="font-semibold text-sm text-gray-900 line-clamp-2 text-left">
+                  <div className="p-3 sm:p-4">
+                    <h3 className="font-bold text-sm sm:text-base text-[#173e2e] line-clamp-2 text-left">
                       {recipe.name}
                     </h3>
                     {recipe.cuisine && (
@@ -720,11 +620,11 @@ const Index = () => {
           )}
         </div>
       ) : (
-        <div className="px-6 mb-8">
-          <div className="flex items-center justify-between mb-4">
+        <div className="mb-9">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-2">
               <TrendingUp className="text-[#047857]" size={24} />
-              <h2 className="text-2xl font-bold text-gray-900">Trending Now</h2>
+              <h2 className="font-serif text-2xl sm:text-3xl font-bold text-[#173e2e]">Trending Now</h2>
             </div>
             <button
               onClick={() => navigate('/generate')}
@@ -735,20 +635,20 @@ const Index = () => {
           </div>
 
           {loading ? (
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5">
               {[1, 2, 3, 4, 5, 6].map((i) => (
                 <div key={i} className="bg-gray-200 rounded-2xl h-48 animate-pulse" />
               ))}
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5">
               {featuredRecipes.map((recipe) => (
                 <div
                   key={recipe.id}
                   onClick={() => setSelectedRecipe(recipe)}
-                  className="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-xl transition-all active:scale-95 border border-gray-100 cursor-pointer"
+                  className="bg-white rounded-2xl overflow-hidden border border-[#e8e3d8] hover:border-[#a3bcaa] shadow-sm hover:shadow-md transition-all cursor-pointer"
                 >
-                  <div className="relative h-40 bg-white flex items-center justify-center overflow-hidden rounded-t-2xl">
+                  <div className="relative aspect-[4/3] bg-[#ecf1e9] flex items-center justify-center overflow-hidden rounded-t-2xl">
                     {recipe.imageUrl || recipe.image ? (
                       <img
                         src={getRecipeImage(recipe, import.meta.env.DEV)}
@@ -782,8 +682,8 @@ const Index = () => {
                       </div>
                     )}
                   </div>
-                  <div className="p-3">
-                    <h3 className="font-semibold text-sm text-gray-900 line-clamp-2 text-left">
+                  <div className="p-3 sm:p-4">
+                    <h3 className="font-bold text-sm sm:text-base text-[#173e2e] line-clamp-2 text-left">
                       {recipe.name}
                     </h3>
                     {recipe.cuisine && (
@@ -799,7 +699,7 @@ const Index = () => {
 
       {/* AI Generation Prompt - Show when button clicked */}
       {showAiPrompt && (
-        <div className="px-6 mb-8">
+        <div className="mb-9">
           <Suspense fallback={<div className="text-center py-8">Loading AI generator...</div>}>
             <AiGenerationPrompt
               searchTerm={searchQuery}
@@ -813,6 +713,8 @@ const Index = () => {
         </div>
       )}
 
+      </main>
+
       {/* Help Modal */}
       {showHelp && (
         <div 
@@ -824,7 +726,7 @@ const Index = () => {
             style={{ marginTop: '-5%' }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <h2 className="text-2xl font-bold text-gray-900">Help & Tips</h2>
               <button
                 onClick={() => setShowHelp(false)}
