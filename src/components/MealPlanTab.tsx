@@ -26,7 +26,7 @@ import { useVerifiedRecipes } from "@/hooks/useVerifiedRecipes";
 import { toast } from "@/hooks/use-toast";
 import { format, isToday, isTomorrow, isPast, addDays, startOfDay } from "date-fns";
 import { useAuth } from "@/contexts/AuthContext";
-import { filterShoppingListByPantry } from "@/utils/pantryUtils";
+import { filterShoppingListByPantry, ingredientMatch } from "@/utils/pantryUtils";
 import { LoadingScreen } from "@/components/LoadingScreen";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -36,15 +36,32 @@ import { useAllRecipes } from "@/hooks/useAllRecipes";
 interface DinnerPlanDraft { date: string; recipe: Recipe }
 interface ExistingMeal { scheduled_date: string; meal_type: string; recipe_id: string }
 
-export const suggestDinnerWeek = (recipes: Recipe[], existing: ExistingMeal[], today = new Date(), random = Math.random): DinnerPlanDraft[] => {
+interface DinnerPlanOptions { preferBudget?: boolean; pantry?: string[]; dietaryPreferences?: string[] }
+const normalizeDietaryLabel = (label: string) => label.trim().toLowerCase().replace(/[\s_]+/g, '-');
+const distinctIngredients = (names: string[]): string[] => {
+  const result: string[] = [];
+  for (const name of names) {
+    if (typeof name === 'string' && name.trim() && !result.some(known => ingredientMatch(known, name))) result.push(name.trim());
+  }
+  return result;
+};
+const recipeIngredientNames = (recipe: Recipe) => distinctIngredients(recipe.ingredients.map(ingredient => ingredient?.item).filter((name): name is string => typeof name === 'string'));
+export const missingDinnerIngredients = (recipes: Recipe[], pantry: string[]) => distinctIngredients(recipes.flatMap(recipeIngredientNames).filter(name => !pantry.some(item => ingredientMatch(item, name))));
+
+export const suggestDinnerWeek = (recipes: Recipe[], existing: ExistingMeal[], today = new Date(), random = Math.random, options: DinnerPlanOptions = {}): DinnerPlanDraft[] => {
   const dates = Array.from({ length: 7 }, (_, offset) => format(addDays(startOfDay(today), offset), 'yyyy-MM-dd'));
   const occupied = new Set(existing.filter(meal => meal.meal_type?.toLowerCase() === 'dinner').map(meal => meal.scheduled_date));
   const alreadyPlanned = new Set(existing.filter(meal => dates.includes(meal.scheduled_date)).map(meal => meal.recipe_id));
   const seenIds = new Set<string>();
   const seenNames = new Set<string>();
+  const preferences = (options.dietaryPreferences || []).map(normalizeDietaryLabel).filter(Boolean);
   const candidates = recipes.filter(recipe => {
     if (!recipe.id || !recipe.name?.trim() || alreadyPlanned.has(recipe.id) || seenIds.has(recipe.id) || seenNames.has(recipe.name.trim().toLowerCase()) || !recipe.ingredients?.length || !recipe.instructions?.length) return false;
-    const labels = [recipe.category || '', ...(recipe.tags || [])].join(' ');
+    const tags = Array.isArray(recipe.tags) ? recipe.tags.filter(tag => typeof tag === 'string') : [];
+    if (!Array.isArray(recipe.ingredients) || !Array.isArray(recipe.instructions) || !recipeIngredientNames(recipe).length) return false;
+    const dietaryTags = tags.map(normalizeDietaryLabel);
+    if (!preferences.every(preference => dietaryTags.includes(preference))) return false;
+    const labels = [recipe.category || '', ...tags].join(' ');
     if (!/\b(dinner|lunch|main|entree|entrée)\b/i.test(labels) || /\b(dessert|beverage|drink|snack|breakfast)\b/i.test(labels)) return false;
     seenIds.add(recipe.id);
     seenNames.add(recipe.name.trim().toLowerCase());
@@ -55,7 +72,22 @@ export const suggestDinnerWeek = (recipes: Recipe[], existing: ExistingMeal[], t
     [candidates[index], candidates[other]] = [candidates[other], candidates[index]];
   }
   const openDates = dates.filter(date => !occupied.has(date));
-  return openDates.slice(0, candidates.length).map((date, index) => ({ date, recipe: candidates[index] }));
+  if (!options.preferBudget) return openDates.slice(0, candidates.length).map((date, index) => ({ date, recipe: candidates[index] }));
+  const pantry = options.pantry || [];
+  const remaining = candidates.map(recipe => ({ recipe, missing: missingDinnerIngredients([recipe], pantry) }));
+  const plannedIngredients: string[] = [];
+  return openDates.slice(0, remaining.length).map(date => {
+    let bestIndex = 0;
+    let bestScore = Infinity;
+    remaining.forEach((candidate, index) => {
+      const newCount = candidate.missing.filter(name => !plannedIngredients.some(known => ingredientMatch(known, name))).length;
+      const score = newCount * 1000 + candidate.missing.length;
+      if (score < bestScore) { bestScore = score; bestIndex = index; }
+    });
+    const [selected] = remaining.splice(bestIndex, 1);
+    plannedIngredients.push(...selected.missing);
+    return { date, recipe: selected.recipe };
+  });
 };
 
 
@@ -68,10 +100,15 @@ export const MealPlanTab = () => {
   const { allRecipes: recipeCatalog, isLoading: dinnerCatalogLoading } = useAllRecipes(Boolean(user));
   const [dinnerDraft, setDinnerDraft] = useState<DinnerPlanDraft[]>([]);
   const [savingDraft, setSavingDraft] = useState(false);
+  const [loadingDraft, setLoadingDraft] = useState(false);
+  const [preferBudget, setPreferBudget] = useState(false);
+  const [usePreferences, setUsePreferences] = useState(true);
+  const [draftPantry, setDraftPantry] = useState<string[]>([]);
+  const [appliedPreferences, setAppliedPreferences] = useState<string[]>([]);
   const draftLock = useRef(false);
   const currentOwner = useRef(user?.id);
   currentOwner.current = user?.id;
-  useEffect(() => { setDinnerDraft([]); setSavingDraft(false); }, [user?.id]);
+  useEffect(() => { setDinnerDraft([]); setSavingDraft(false); setLoadingDraft(false); setPreferBudget(false); setUsePreferences(true); setDraftPantry([]); setAppliedPreferences([]); }, [user?.id]);
   const { incrementTimesCooked } = useSavedRecipes();
   const { appendItems, loading: shoppingLoading, saving: shoppingSaving, syncError: shoppingSyncError, forceSync: refreshShoppingList } = useShoppingList();
   const [skipPantryMatches, setSkipPantryMatches] = useState(false);
@@ -533,11 +570,32 @@ export const MealPlanTab = () => {
     refreshMealPlans();
   }, [location.pathname, refreshMealPlans]);
 
-  const makeDinnerDraft = () => {
+  const makeDinnerDraft = async () => {
     if (!user || draftLock.current) return;
-    const suggested = suggestDinnerWeek(recipeCatalog, mealPlans);
-    setDinnerDraft(suggested);
-    if (!suggested.length) toast({ title: 'No new dinners to suggest', description: 'Your next seven days may already be filled, or the catalog has no eligible recipes.' });
+    const owner = user.id;
+    draftLock.current = true;
+    setLoadingDraft(true);
+    try {
+      let pantry: string[] = [];
+      let dietaryPreferences: string[] = [];
+      if (preferBudget || usePreferences) {
+        const { data, error } = await supabase.from('profiles').select('pantry_items, dietary_preferences').eq('id', owner).single();
+        if (error || !data) throw new Error('Profile unavailable');
+        if (preferBudget) pantry = (data.pantry_items || []).filter(name => typeof name === 'string' && name.trim());
+        if (usePreferences) dietaryPreferences = (data.dietary_preferences || []).filter(name => typeof name === 'string' && name.trim());
+      }
+      if (currentOwner.current !== owner) return;
+      const suggested = suggestDinnerWeek(recipeCatalog, mealPlans, new Date(), Math.random, { preferBudget, pantry, dietaryPreferences });
+      setDraftPantry(pantry);
+      setAppliedPreferences(dietaryPreferences);
+      setDinnerDraft(suggested);
+      if (!suggested.length) toast({ title: 'No new dinners to suggest', description: dietaryPreferences.length ? 'No open dates or recipes matching every saved dietary label. You can update your preferences or turn off label matching.' : 'Your next seven days may already be filled, or the catalog has no eligible recipes.' });
+    } catch {
+      if (currentOwner.current === owner) toast({ title: 'Unable to prepare suggestions', description: 'Please retry. Your existing meals and previous suggestions are unchanged.', variant: 'destructive' });
+    } finally {
+      draftLock.current = false;
+      if (currentOwner.current === owner) setLoadingDraft(false);
+    }
   };
 
   const saveDinnerDraft = async () => {
@@ -578,14 +636,22 @@ export const MealPlanTab = () => {
       <CardContent className="p-4 sm:p-5">
         <h3 className="font-bold text-lg flex items-center gap-2"><Calendar className="w-5 h-5 text-emerald-700"/> Plan the next 7 dinners</h3>
         <p className="text-sm text-muted-foreground mt-1">Get recipe suggestions for open dinner dates. Review before adding. Existing meals stay unchanged.</p>
-        <Button type="button" variant="outline" onClick={makeDinnerDraft} disabled={savingDraft || dinnerCatalogLoading} className="mt-3">{dinnerCatalogLoading ? 'Loading recipes…' : dinnerDraft.length ? 'Try different recipes' : 'Suggest dinners'}</Button>
+        <div className="mt-3 space-y-2">
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-emerald-700 w-4 h-4" checked={preferBudget} disabled={loadingDraft || savingDraft} onChange={event => { setPreferBudget(event.target.checked); setDinnerDraft([]); }} />Budget-friendly: use pantry and reuse ingredients</label>
+          {preferBudget && <p className="text-xs text-muted-foreground ml-6">Prioritizes fewer new ingredient names, not live prices. Check available amounts.</p>}
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-emerald-700 w-4 h-4" checked={usePreferences} disabled={loadingDraft || savingDraft} onChange={event => { setUsePreferences(event.target.checked); setDinnerDraft([]); }} />Match saved dietary preferences</label>
+          {usePreferences && <p className="text-xs text-muted-foreground ml-6">Matches recipe labels only. Always verify ingredients and cross-contact for allergies.</p>}
+        </div>
+        <Button type="button" variant="outline" onClick={makeDinnerDraft} disabled={savingDraft || loadingDraft || dinnerCatalogLoading} className="mt-3">{dinnerCatalogLoading ? 'Loading recipes…' : loadingDraft ? 'Preparing suggestions…' : dinnerDraft.length ? 'Try different recipes' : 'Suggest dinners'}</Button>
         {dinnerDraft.length > 0 && (
           <div className="mt-4 space-y-3">
+            {preferBudget && <p className="text-sm text-emerald-800 font-medium">{missingDinnerIngredients(dinnerDraft.map(entry => entry.recipe), draftPantry).length} distinct ingredient names not matched in your saved pantry. Check quantities before shopping.</p>}
+            {usePreferences && <p className="text-xs text-muted-foreground">{appliedPreferences.length ? 'Matched labels: ' + appliedPreferences.join(', ') : 'No dietary preferences saved yet.'}</p>}
             <ul className="rounded-xl border border-emerald-100 bg-white divide-y divide-emerald-100">
-              {dinnerDraft.map(entry => <li key={entry.date} className="p-3 flex items-center gap-3"><span className="text-xs font-semibold text-emerald-800 shrink-0">{format(new Date(entry.date + 'T00:00:00'), 'EEE, MMM d')}</span><span className="text-sm font-medium flex-1">{entry.recipe.name}</span><button type="button" aria-label={'Remove ' + entry.recipe.name + ' from proposal'} disabled={savingDraft} onClick={() => setDinnerDraft(draft => draft.filter(item => item.date !== entry.date))} className="text-muted-foreground p-1"><Trash2 className="w-4 h-4"/></button></li>)}
+              {dinnerDraft.map(entry => <li key={entry.date} className="p-3 flex items-center gap-3"><span className="text-xs font-semibold text-emerald-800 shrink-0">{format(new Date(entry.date + 'T00:00:00'), 'EEE, MMM d')}</span><span className="text-sm font-medium flex-1">{entry.recipe.name}</span><button type="button" aria-label={'Remove ' + entry.recipe.name + ' from proposal'} disabled={savingDraft || loadingDraft} onClick={() => setDinnerDraft(draft => draft.filter(item => item.date !== entry.date))} className="text-muted-foreground p-1"><Trash2 className="w-4 h-4"/></button></li>)}
             </ul>
             <p className="text-xs text-muted-foreground">Review ingredients and dietary needs before confirming.</p>
-            <div className="flex flex-wrap gap-2"><Button type="button" onClick={saveDinnerDraft} disabled={savingDraft}>{savingDraft ? 'Saving meals…' : 'Add ' + dinnerDraft.length + ' dinners'}</Button><Button type="button" variant="ghost" disabled={savingDraft} onClick={() => setDinnerDraft([])}>Cancel suggestions</Button></div>
+            <div className="flex flex-wrap gap-2"><Button type="button" onClick={saveDinnerDraft} disabled={savingDraft || loadingDraft}>{savingDraft ? 'Saving meals…' : 'Add ' + dinnerDraft.length + ' dinners'}</Button><Button type="button" variant="ghost" disabled={savingDraft || loadingDraft} onClick={() => setDinnerDraft([])}>Cancel suggestions</Button></div>
           </div>
         )}
       </CardContent>
