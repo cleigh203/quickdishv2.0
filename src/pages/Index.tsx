@@ -31,7 +31,7 @@ const Index = () => {
   const [voiceSupported, setVoiceSupported] = useState(false);
   const recognitionRef = useRef<any>(null);
   const [filters, setFilters] = useState({
-    prepTime: 'all', // 'all', '15', '30', '45'
+    prepTime: 'all', // 'all', '15', '30', '31+'
     difficulty: 'all', // 'all', 'easy', 'medium', 'hard'
     dietary: [] as string[] // ['vegan', 'gluten-free', 'dairy-free']
   });
@@ -40,42 +40,34 @@ const Index = () => {
   const [greeting, setGreeting] = useState({ title: '', question: '' });
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
 
+  // Clear the previous profile immediately when the authorized account changes.
+  const userId = user?.id;
   useEffect(() => {
+    setUserProfile(null);
+    if (!userId) return;
+    let cancelled = false;
+
     const fetchProfile = async () => {
-      if (!user) return;
-      
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('display_name, full_name')
-        .eq('id', user.id)
-        .single();
-      
-      if (data) {
-        setUserProfile(data);
-      }
+      const { data } = await supabase.from('profiles').select('display_name, full_name').eq('id', userId).single();
+      if (!cancelled && data) setUserProfile({ ...data, ownerId: userId });
     };
-    
-    fetchProfile();
-    
-    // Set up a listener to refetch when profile changes (e.g., when user updates their name)
-    const channel = supabase
-      .channel('profile-changes')
-      .on('postgres_changes', 
-        { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${user?.id}` },
-        () => {
-          fetchProfile();
-        }
-      )
-      .subscribe();
-    
+
+    void fetchProfile();
+    const channel = supabase.channel(`profile-changes-${userId}`).on('postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${userId}` },
+      () => { void fetchProfile(); }
+    ).subscribe();
+
     return () => {
-      supabase.removeChannel(channel);
+      cancelled = true;
+      void supabase.removeChannel(channel);
     };
-  }, [user]);
+  }, [userId]);
 
   // Use display_name first (what's shown in profile), then fallback to full_name, then user_metadata, then 'Chef'
-  const firstName = userProfile?.display_name?.split(' ')[0] || 
-                    userProfile?.full_name?.split(' ')[0] || 
+  const visibleProfile = userProfile?.ownerId === userId ? userProfile : null;
+  const firstName = visibleProfile?.display_name?.split(' ')[0] || 
+                    visibleProfile?.full_name?.split(' ')[0] || 
                     user?.user_metadata?.full_name?.split(' ')[0] || 
                     'Chef';
 
@@ -220,13 +212,14 @@ const Index = () => {
         seed = seed & seed; // Convert to 32-bit integer
       }
       
-      // Shuffle recipes using seeded random (changes daily)
-      const shuffled = [...allRecipes].sort(() => {
-        // Use seed to create pseudo-random but consistent shuffle
-        seed = (seed * 9301 + 49297) % 233280;
-        return (seed / 233280) - 0.5;
-      });
-      
+      // Fisher-Yates with a stable base order produces an unbiased, repeatable daily rotation.
+      const shuffled = [...allRecipes].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        const j = Math.floor((seed / 4294967296) * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      }
+
       // Take first 6 from shuffled array
       const featured = shuffled.slice(0, 6);
       setFeaturedRecipes(featured);
@@ -239,7 +232,7 @@ const Index = () => {
   // Format cook time - add " min" if it's just a number
   const formatCookTime = (cookTime: string | undefined): string => {
     if (!cookTime) return '';
-    const trimmed = cookTime.trim();
+    const trimmed = String(cookTime).trim();
     // If it's just a number, add " min"
     if (/^\d+$/.test(trimmed)) {
       return `${trimmed} min`;
@@ -248,60 +241,41 @@ const Index = () => {
     return trimmed;
   };
 
-  // Filter recipes by ingredients when search query is entered (with word boundary matching)
+  // Normalize equivalent spellings without partial-word matches.
+  const normalizeWords = (value: string): string[] => {
+    return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+      .match(/[a-z0-9]+/g)?.map(word => {
+        if (word.length > 4 && word.endsWith('ies')) return word.slice(0, -3) + 'y';
+        if (word.length > 4 && /(?:ches|shes|xes|zes|oes)$/.test(word)) return word.slice(0, -2);
+        if (word.length > 3 && word.endsWith('s') && !/(?:ss|us|is)$/.test(word)) return word.slice(0, -1);
+        return word;
+      }) || [];
+  };
+
   const filterByIngredients = (recipes: Recipe[], query: string): Recipe[] => {
-    // Parse ingredients - split by comma OR space
-    const rawIngredients = query.toLowerCase().includes(',') 
-      ? query.toLowerCase().split(',')
-      : query.toLowerCase().split(' ');
-    
-    // Clean up ingredients - remove empty strings and common words
-    const stopWords = ['and', 'or', 'with', 'the', 'a', 'an', 'in'];
-    const searchTerms = rawIngredients
-      .map(i => i.trim())
-      .filter(i => i.length > 2 && !stopWords.includes(i));
-    
-    if (searchTerms.length === 0) return recipes;
+    const stopWords = new Set(['and', 'or', 'with', 'the', 'a', 'an', 'in', 'for', 'of', 'recipe', 'recipes']);
+    const terms = [...new Set(normalizeWords(query).filter(term => term.length > 1 && !stopWords.has(term)))];
+    if (!terms.length) return recipes;
+    return recipes.map(recipe => {
+      const name = new Set(normalizeWords(recipe.name || ''));
+      const ingredients = new Set(normalizeWords((recipe.ingredients || []).map(ingredient => ingredient?.item || '').join(' ')));
+      const matched = terms.every(term => name.has(term) || ingredients.has(term));
+      const score = terms.reduce((sum, term) => sum + (name.has(term) ? 3 : ingredients.has(term) ? 1 : 0), 0);
+      return { recipe, matched, score };
+    }).filter(item => item.matched).sort((a, b) => b.score - a.score || String(a.recipe.name || "").localeCompare(String(b.recipe.name || ""))).map(item => item.recipe);
+  };
 
-    // Filter recipes with WORD BOUNDARY matching - require ALL ingredients (AND logic)
-    const filtered = recipes.filter(recipe => {
-      // Get recipe name and ingredients as searchable text
-      const recipeName = recipe.name?.toLowerCase() || '';
-      const recipeIngredients = recipe.ingredients?.map((ing: any) => 
-        ing?.item?.toLowerCase() || ''
-      ).filter(Boolean).join(' ') || '';
-      
-      // Search in both name and ingredients
-      const searchableText = `${recipeName} ${recipeIngredients}`;
-      
-      // Check if ALL of the user's ingredients match with word boundaries (AND logic)
-      return searchTerms.every(ingredient => {
-        // Use word boundary regex to avoid partial matches
-        // \b ensures we match whole words only
-        const regex = new RegExp(`\\b${ingredient.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-        return regex.test(searchableText);
-      });
-    });
-
-    // Sort results by relevance (recipes with more matching ingredients first)
-    const sorted = filtered.sort((a, b) => {
-      const aText = `${a.name} ${a.ingredients?.map((ing: any) => ing.item).join(' ')}`.toLowerCase();
-      const bText = `${b.name} ${b.ingredients?.map((ing: any) => ing.item).join(' ')}`.toLowerCase();
-      
-      const aMatches = searchTerms.filter(term => {
-        const regex = new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-        return regex.test(aText);
-      }).length;
-      
-      const bMatches = searchTerms.filter(term => {
-        const regex = new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-        return regex.test(bText);
-      }).length;
-      
-      return bMatches - aMatches; // Higher matches first
-    });
-
-    return sorted;
+  // Accept minutes, hour/minute strings and minute ranges. Unknown values are not zero.
+  const parsePrepMinutes = (value: string | number | undefined): number | null => {
+    if (value === undefined || value === null || String(value).trim() === '') return null;
+    const text = String(value).trim().toLowerCase();
+    if (/^\d+$/.test(text)) return Number(text);
+    const range = text.match(/^(\d+)\s*[-–]\s*(\d+)\s*(?:min(?:ute)?s?)?$/);
+    if (range) return Math.max(Number(range[1]), Number(range[2]));
+    const hours = text.match(/(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\b/);
+    const minutes = text.match(/(\d+(?:\.\d+)?)\s*(?:m|min|mins|minute|minutes)\b/);
+    if (hours || minutes) return (hours ? Number(hours[1]) * 60 : 0) + (minutes ? Number(minutes[1]) : 0);
+    return null;
   };
 
   // Filter recipes by ingredients when search query is entered (filters automatically as you type)
@@ -317,10 +291,11 @@ const Index = () => {
     // Filter by prep time
     if (filters.prepTime !== 'all') {
       results = results.filter(recipe => {
-        const prepTime = recipe.prepTime ? parseInt(String(recipe.prepTime).replace(/\D/g, '')) : 0;
+        const prepTime = parsePrepMinutes(recipe.prepTime);
+        if (prepTime === null) return false;
         if (filters.prepTime === '15') return prepTime <= 15;
         if (filters.prepTime === '30') return prepTime > 15 && prepTime <= 30;
-        if (filters.prepTime === '45+') return prepTime > 30;
+        if (filters.prepTime === '31+') return prepTime > 30;
         return true;
       });
     }
@@ -341,12 +316,7 @@ const Index = () => {
         // Check if recipe matches ALL selected dietary restrictions
         return filters.dietary.every(diet => {
           const normalizedDiet = diet.toLowerCase().replace(/\s+/g, '-');
-          return tags.some(tag =>
-            tag === normalizedDiet ||
-            tag === normalizedDiet.replace('-', '') ||
-            tag.includes(normalizedDiet) ||
-            normalizedDiet.includes(tag)
-          );
+          return tags.some(tag => tag === normalizedDiet || tag.replace(/-/g, '') === normalizedDiet.replace(/-/g, '')); 
         });
       });
     }
@@ -453,7 +423,7 @@ const Index = () => {
                   <div>
                     <label className="text-xs font-semibold text-gray-700 mb-2 block">PREP TIME</label>
                     <div className="flex flex-wrap gap-2">
-                      {['all', '15', '30', '45+'].map((time) => (
+                      {['all', '15', '30', '31+'].map((time) => (
                         <button
                           key={time}
                           onClick={() => setFilters({...filters, prepTime: time})}
@@ -463,7 +433,7 @@ const Index = () => {
                               : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                           }`}
                         >
-                          {time === 'all' ? 'Any' : `${time} min`}
+                          {time === 'all' ? 'Any' : time === '15' ? 'Up to 15 min' : time === '30' ? '16–30 min' : '31+ min'}
                         </button>
                       ))}
                     </div>
