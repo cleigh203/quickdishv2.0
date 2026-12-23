@@ -39,6 +39,8 @@ export const useShoppingList = () => {
   const cacheRef = useRef<ShoppingListCache | null>(null);
   const fetchInProgressRef = useRef(false);
   const isSavingRef = useRef(false); // Prevent overlapping saves
+  const activeUserRef = useRef(user?.id);
+  activeUserRef.current = user?.id;
 
   // Retry logic with exponential backoff
   const retryWithBackoff = async <T,>(
@@ -80,7 +82,7 @@ export const useShoppingList = () => {
   const fetchShoppingList = async () => {
     if (!user) return;
 
-    if (fetchInProgressRef.current) return;
+    if (fetchInProgressRef.current || pendingUpdateRef.current || isSavingRef.current) return;
 
     const now = Date.now();
     if (cacheRef.current && (now - cacheRef.current.timestamp) < CACHE_DURATION) {
@@ -112,6 +114,7 @@ export const useShoppingList = () => {
 
       const lists = await retryWithBackoff(fetchOperation);
       clearTimeout(timeoutId);
+      if (activeUserRef.current !== user.id) return;
 
       if (!lists || lists.length === 0) {
         const { data: newList, error: createError } = await supabase
@@ -124,6 +127,7 @@ export const useShoppingList = () => {
           .single();
 
         if (createError) throw createError;
+        if (activeUserRef.current !== user.id) return;
         
         console.log('✨ Created new shopping list');
         setListId(newList.id);
@@ -154,6 +158,7 @@ export const useShoppingList = () => {
         };
       }
     } catch (err: any) {
+      if (activeUserRef.current !== user.id) return;
       console.error('Error fetching shopping list:', err);
       
       const isTimeout = err?.code === '57014' || err?.message?.includes('timeout') || err?.name === 'AbortError';
@@ -180,20 +185,27 @@ export const useShoppingList = () => {
         toast({
           title: "Connection issue",
           description: isTimeout 
-            ? "Taking too long to connect. You can still add items, they'll sync when connection improves."
-            : "Couldn't connect. You can still add items, they'll sync when connection improves.",
+            ? "Taking too long to connect. Refresh before editing your account list."
+            : "Couldn't connect. Refresh before editing your account list.",
           variant: "default",
         });
       }
     } finally {
-      fetchInProgressRef.current = false;
-      setLoading(false);
+      if (activeUserRef.current === user.id) {
+        fetchInProgressRef.current = false;
+        setLoading(false);
+      }
     }
   };
 
   // FIXED: Simplified save without version conflict checking
   const debouncedSave = useCallback(async (items: ShoppingItem[]) => {
-    if (!user || !listId) return;
+    if (!user) return;
+    if (!listId) {
+      setSyncError('no-cache');
+      toast({ title: "Not synced", description: "Reconnect and refresh before adding items to your account list.", variant: "destructive" });
+      return;
+    }
 
     // Clear existing debounce timer
     if (debounceTimerRef.current) {
@@ -204,8 +216,13 @@ export const useShoppingList = () => {
     pendingUpdateRef.current = items;
 
     // Debounce the actual save
-    debounceTimerRef.current = setTimeout(async () => {
-      if (!pendingUpdateRef.current || isSavingRef.current) return;
+    const flush = async () => {
+      if (activeUserRef.current !== user.id || !pendingUpdateRef.current) return;
+      if (isSavingRef.current) {
+        // A save is already running; leave the pending update queued.
+        debounceTimerRef.current = setTimeout(flush, SAVE_DEBOUNCE);
+        return;
+      }
 
       const itemsToSave = pendingUpdateRef.current;
       pendingUpdateRef.current = null;
@@ -239,6 +256,7 @@ export const useShoppingList = () => {
 
         await retryWithBackoff(saveOperation);
         
+        if (activeUserRef.current !== user.id) return;
         console.log('✅ Shopping list saved successfully');
         setSyncError(null);
         
@@ -252,28 +270,33 @@ export const useShoppingList = () => {
         
         const isTimeout = err?.code === '57014' || err?.message?.includes('timeout');
         
-        // Rollback on error
-        if (cacheRef.current) {
+        if (activeUserRef.current !== user.id) return;
+        setSyncError(isTimeout ? 'timeout' : 'error');
+        // Preserve newer edits if another update is already queued.
+        if (!pendingUpdateRef.current && cacheRef.current) {
           setShoppingList(cacheRef.current.items);
-          setSyncError(isTimeout ? 'timeout' : 'error');
-          
-          toast({
-            title: "Couldn't save changes",
-            description: isTimeout 
-              ? "Database timeout. Changes reverted."
-              : "Changes reverted. Check connection.",
-            variant: "destructive",
-          });
         }
+        toast({
+          title: "Couldn't save changes",
+          description: pendingUpdateRef.current ? 'Newer edits are still queued.' : 'Check your connection and try again.',
+          variant: 'destructive',
+        });
       } finally {
-        setSaving(false);
         isSavingRef.current = false;
+        if (activeUserRef.current === user.id) setSaving(false);
       }
-    }, SAVE_DEBOUNCE);
+    };
+    debounceTimerRef.current = setTimeout(flush, SAVE_DEBOUNCE);
   }, [user, listId, toast]);
 
   // Initialize
   useEffect(() => {
+    cacheRef.current = null;
+    pendingUpdateRef.current = null;
+    fetchInProgressRef.current = false;
+    setShoppingList([]);
+    setListId(null);
+    setSyncError(null);
     if (user) {
       fetchShoppingList();
       
@@ -292,7 +315,7 @@ export const useShoppingList = () => {
             console.log('📡 Shopping list changed remotely');
             
             // Only apply remote changes if we're not currently saving
-            if (!isSavingRef.current && payload.new) {
+            if (!isSavingRef.current && !pendingUpdateRef.current && activeUserRef.current === user.id && payload.new) {
               const remoteItems = (payload.new as any).items || [];
               const deduplicatedRemoteItems = deduplicateShoppingList(remoteItems);
               
@@ -317,7 +340,7 @@ export const useShoppingList = () => {
       loadFromLocalStorage();
       setLoading(false);
     }
-  }, [user]);
+  }, [user?.id]);
 
   // Optimistic update
   const updateShoppingList = useCallback((updater: (prev: ShoppingItem[]) => ShoppingItem[]) => {
@@ -432,14 +455,12 @@ export const useShoppingList = () => {
 
   // Force sync
   const forceSync = useCallback(async () => {
-    console.log('Force sync initiated - clearing cache');
+    if (pendingUpdateRef.current || isSavingRef.current) {
+      toast({ title: 'Saving changes', description: 'Wait for your edits to finish syncing before refreshing.' });
+      return;
+    }
     cacheRef.current = null;
-    setSyncError(null);
     await fetchShoppingList();
-    toast({
-      title: "Synced successfully",
-      description: "Shopping list refreshed from database",
-    });
   }, [fetchShoppingList, toast]);
 
   return {
