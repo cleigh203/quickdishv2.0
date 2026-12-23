@@ -46,22 +46,40 @@ interface RecipeDetailProps {
   onClose?: () => void;
 }
 
+/** Route state is only a fallback when it belongs to this route and contains a complete recipe. */
+const isCompleteRecipe = (value: unknown): value is Recipe => {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Recipe;
+  return typeof candidate.id === 'string' && typeof candidate.name === 'string' && Boolean(candidate.name.trim())
+    && Array.isArray(candidate.ingredients) && candidate.ingredients.every(ing => ing && typeof ing.item === 'string')
+    && Array.isArray(candidate.instructions) && candidate.instructions.every(step => typeof step === 'string');
+};
+
+export const resolveDetailRecipe = (id: string | undefined, modalRecipe: Recipe | undefined, verified: Recipe[], generated: Recipe[], catalog: Recipe[], passed: unknown): Recipe | null => {
+  if (modalRecipe) return isCompleteRecipe(modalRecipe) ? modalRecipe : null;
+  if (!id) return null;
+  const matching = (candidate: unknown): candidate is Recipe => isCompleteRecipe(candidate) && candidate.id === id;
+  return verified.find(matching) || generated.find(matching) || catalog.find(matching) || (matching(passed) ? passed : null);
+};
+
 const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
-  const { user, isPremium } = useAuth();
+  const { user, isPremium, loading: authLoading } = useAuth();
   const { requireAuth, showSignupModal, setShowSignupModal, modalFeature } = useAuthCheck();
   const { requirePremium, showPremiumModal, setShowPremiumModal, modalFeature: premiumFeature } = usePremiumCheck();
-  const { recipes: allRecipes } = useRecipes();
+  const { recipes: allRecipes, isLoading: catalogLoading, refetch: refreshCatalog } = useRecipes();
   const { isSaved, saveRecipe, unsaveRecipe, savedRecipes, updateRecipeNotes } = useSavedRecipes();
   const { appendItems, loading: shoppingLoading, saving: shoppingSaving, syncError: shoppingSyncError, forceSync: refreshShoppingList } = useShoppingList();
   const { addMealPlan } = useMealPlan();
-  const { generatedRecipes } = useGeneratedRecipes();
+  const { generatedRecipes, isLoading: generatedLoading, refetch: refreshGeneratedRecipes } = useGeneratedRecipes();
   const { verifiedRecipes, isLoading: isLoadingVerified } = useVerifiedRecipes();
-  const [recipe, setRecipe] = useState<Recipe | null>(null);
-  const [isLoadingRecipe, setIsLoadingRecipe] = useState(true);
+  const [retryingRecipe, setRetryingRecipe] = useState(false);
+  const passedRecipe = (location.state as { recipe?: unknown } | null)?.recipe;
+  const recipe = useMemo(() => resolveDetailRecipe(id, propRecipe, verifiedRecipes, generatedRecipes, allRecipes, passedRecipe), [id, propRecipe, verifiedRecipes, generatedRecipes, allRecipes, passedRecipe]);
+  const isLoadingRecipe = authLoading || retryingRecipe || (!recipe && !propRecipe && Boolean(id) && (catalogLoading || isLoadingVerified || generatedLoading));
   const [portionChoice, setPortionChoice] = useState<{ recipeId: string; count: number } | null>(null);
   const [skipPantryMatches, setSkipPantryMatches] = useState(false);
   const [addingGroceries, setAddingGroceries] = useState(false);
@@ -95,125 +113,31 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
   const currentSavedRecipe = recipe ? savedRecipes.find(r => r.recipe_id === recipe.id) : null;
   const { averageRating, totalRatings, refetch: refetchRatings } = useRecipeRating(recipe?.id || '');
 
-  // Always start at top when opening a recipe (only if not in modal)
+  // Reset scroll and exit cooking mode only when the recipe changes, not while the user scrolls.
   useEffect(() => {
-    if (!propRecipe && id) {
-      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-    }
-  }, [id, propRecipe]);
+    setCookingMode(false);
+    if (!propRecipe && id) window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [id, propRecipe?.id]);
 
+  // Preserve router state and unrelated query parameters when consuming Cook Now.
   useEffect(() => {
-    // If recipe is passed as prop (modal mode), use it directly
-    if (propRecipe) {
-      setRecipe(propRecipe);
-      setIsLoadingRecipe(false);
-      return;
+    if (!recipe || propRecipe || recipe.id !== id) return;
+    const params = new URLSearchParams(location.search);
+    if (params.get('cook') !== 'true') return;
+    if (recipe.instructions.length) setCookingMode(true);
+    else toast({ title: 'No cooking steps yet', description: 'This recipe is missing cooking instructions.' });
+    params.delete('cook');
+    navigate({ pathname: location.pathname, search: params.toString() ? '?' + params.toString() : '', hash: location.hash }, { replace: true, state: location.state });
+  }, [id, propRecipe, recipe, location.search, location.pathname, location.hash, location.state, navigate, toast]);
+
+  const retryRecipe = async () => {
+    setRetryingRecipe(true);
+    try {
+      await Promise.allSettled([refreshCatalog({ force: true }), refreshGeneratedRecipes()]);
+    } finally {
+      setRetryingRecipe(false);
     }
-
-    // Otherwise, use existing route-based logic
-    if (!id) {
-      setIsLoadingRecipe(false);
-      return;
-    }
-    
-    let foundRecipe: Recipe | undefined;
-    
-    // PRIORITY 1: Check DATABASE for verified recipes with AI-generated images
-    foundRecipe = verifiedRecipes.find(r => r.id === id);
-    
-    // PRIORITY 2: Check user's generated recipes
-    if (!foundRecipe) {
-      foundRecipe = generatedRecipes.find(r => r.id === id);
-    }
-    
-    // PRIORITY 3: Check location.state as fallback
-    if (!foundRecipe) {
-      const passedRecipe = (location.state as any)?.recipe;
-      if (passedRecipe) {
-        foundRecipe = passedRecipe;
-      }
-    }
-    
-    // PRIORITY 4: Search in static recipes
-    if (!foundRecipe) {
-      foundRecipe = allRecipes.find(r => r.id === id);
-    }
-    
-    // PRIORITY 5: Check localStorage for user-generated recipes
-    if (!foundRecipe) {
-      foundRecipe = recipeStorage.getRecipeById(id);
-    }
-    
-    // PRIORITY 6: Check custom recipes in localStorage
-    // COMMENTED OUT: No localStorage recipe storage - only database for logged-in users
-    /*
-    if (!foundRecipe) {
-      try {
-        const customRecipes = JSON.parse(localStorage.getItem('customRecipes') || '[]');
-        foundRecipe = customRecipes.find((r: Recipe) => r.id === id);
-      } catch (error) {
-        console.error('Error loading custom recipes:', error);
-      }
-    }
-    */
-    
-    if (foundRecipe) {
-      setRecipe(foundRecipe);
-      setIsLoadingRecipe(false);
-      // Ad gating removed for now
-      
-      // Check if coming from "Cook Now" button
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('cook') === 'true') {
-        setCookingMode(true);
-        window.history.replaceState({}, '', `/recipe/${id}`);
-      }
-    } else {
-      setRecipe(null);
-      setIsLoadingRecipe(false);
-      navigate('/generate');
-    }
-  }, [id, navigate, generatedRecipes, verifiedRecipes, location.state]);
-
-  // DEBUG: Track what's scrolling the page
-  useEffect(() => {
-    // Log every scroll event to find the culprit
-    const handleScroll = () => {
-      console.log('🔴 PAGE SCROLLED TO:', window.scrollY);
-      console.trace('Scroll triggered by:'); // Shows what caused the scroll
-    };
-
-    window.addEventListener('scroll', handleScroll);
-
-    // Check initial state
-    console.log('Initial scroll on mount:', window.scrollY);
-
-    // Force scroll multiple times
-    window.scrollTo(0, 0);
-
-    requestAnimationFrame(() => {
-      console.log('After requestAnimationFrame:', window.scrollY);
-      window.scrollTo(0, 0);
-    });
-
-    setTimeout(() => {
-      console.log('After 100ms:', window.scrollY);
-      if (window.scrollY !== 0) {
-        console.log('⚠️ SOMETHING SCROLLED THE PAGE!');
-        window.scrollTo(0, 0);
-      }
-    }, 100);
-
-    setTimeout(() => {
-      console.log('After 500ms:', window.scrollY);
-      if (window.scrollY !== 0) {
-        console.log('⚠️ SOMETHING SCROLLED THE PAGE AGAIN!');
-        window.scrollTo(0, 0);
-      }
-    }, 500);
-
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, [id]);
+  };
 
   const toggleFavorite = async () => {
     if (!recipe) return;
@@ -399,12 +323,20 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
     });
   };
 
-  if (isLoadingRecipe || !recipe) {
+  if (isLoadingRecipe) {
+    return <LoadingScreen message="Loading recipe..." />;
+  }
+  if (!recipe) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
-          <p className="text-muted-foreground">Loading recipe...</p>
+      <div className="min-h-screen flex items-center justify-center p-5">
+        <div className="w-full max-w-sm rounded-2xl border border-border p-6 text-center">
+          <ChefHat className="mx-auto mb-3 h-10 w-10 text-muted-foreground" />
+          <h1 className="text-xl font-semibold">Recipe unavailable</h1>
+          <p className="mt-2 text-sm text-muted-foreground">This recipe may have moved or the catalog may not have loaded. Retry, or browse other recipes.</p>
+          <div className="mt-4 flex flex-col gap-2">
+            <Button onClick={retryRecipe} disabled={retryingRecipe}>Retry loading</Button>
+            <Button variant="outline" onClick={() => onClose ? onClose() : navigate('/generate')}>Browse recipes</Button>
+          </div>
         </div>
       </div>
     );
@@ -480,7 +412,7 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
     );
   }
 
-  if (cookingMode) {
+  if (cookingMode && recipe.instructions.length > 0) {
     return (
       <Suspense fallback={<LoadingScreen message="Preparing cooking mode..." delay={0} />}>
         <CookingMode recipe={adjustedRecipe || recipe} servingNote={servingNote} onExit={() => setCookingMode(false)} />
