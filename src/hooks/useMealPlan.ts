@@ -53,22 +53,12 @@ export const useMealPlan = () => {
       console.log('✅ Meal plans fetched successfully:', data?.length || 0, 'plans');
       setMealPlans(data || []);
     } catch (error: any) {
-      // Only log if it's not a timeout (user probably has no meal plans)
-      if (error.message !== 'Request timed out') {
-        console.error('❌ Error fetching meal plans:', error);
-      } else {
-        console.log('⏱️ Meal plan request timed out (user may not have meal plans)');
-      }
-      // Set empty array on error (user may not have meal plans yet)
-      setMealPlans([]);
-      // Don't show timeout errors - user probably just doesn't have meal plans
-      if (error.message !== 'Request timed out') {
-        toast({
-          title: "Error",
-          description: "Failed to load meal plans",
-          variant: "destructive",
-        });
-      }
+      console.error('Error fetching meal plans:', error);
+      toast({
+        title: 'Unable to load meal plans',
+        description: 'Your previous plans are unchanged. Please try refreshing.',
+        variant: 'destructive',
+      });
     } finally {
       fetchInProgressRef.current = false;
       setLoading(false);
@@ -141,11 +131,8 @@ export const useMealPlan = () => {
           dbRecipeId = generatedRecipe.recipe_id;
           console.log('✅ Found AI recipe in generated_recipes:', dbRecipeId);
         } else {
-          console.log('⚠️ AI recipe not found in generated_recipes - may need to wait a moment for it to be saved');
-          // Recipe might have just been generated - try using the ID directly
-          // meal_plans.recipe_id is TEXT, so we can store the AI recipe ID directly
-          dbRecipeId = recipeId;
-          console.log('📝 Using AI recipe ID directly:', dbRecipeId);
+          // Do not create a plan until the saved recipe exists.
+          dbRecipeId = null;
         }
       } else {
         // For regular recipes, check recipes table
@@ -244,7 +231,7 @@ export const useMealPlan = () => {
           scheduled_date: scheduledDate,
           meal_type: mealType,
         })
-        .select('id, recipe_id, scheduled_date, meal_type');
+        .select('id, user_id, recipe_id, scheduled_date, meal_type, created_at');
 
       const { data: insertedData, error } = await Promise.race([insertPromise, timeoutPromise]) as any;
 
@@ -285,7 +272,8 @@ export const useMealPlan = () => {
       }
 
       if (insertedData && insertedData.length > 0) {
-        console.log('✅ Successfully added meal plan:', insertedData[0]);
+        const inserted = insertedData[0] as MealPlan;
+        setMealPlans(prev => [...prev.filter(plan => plan.id !== inserted.id), inserted].sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date)));
       }
 
       toast({
@@ -296,22 +284,18 @@ export const useMealPlan = () => {
       return true;
     } catch (error: any) {
       console.error('Error adding meal plan:', error);
-      // Don't show timeout errors
-      if (error.message !== 'Insert timed out') {
-        toast({
-          title: "Couldn't add to meal plan",
-          description: error.message || "Try again?",
-          variant: "destructive",
-        });
-      }
+      toast({
+        title: "Couldn't confirm the meal plan update",
+        description: error.message === 'Insert timed out' ? 'Refresh your meal plan before retrying.' : 'Please try again.',
+        variant: 'destructive',
+      });
       return false;
     }
   };
 
   const deleteMealPlan = async (id: string) => {
+    if (!user) return;
     try {
-      // Optimistically update UI
-      setMealPlans(prev => prev.filter(plan => plan.id !== id));
 
       // Add 8-second timeout for delete
       const timeoutPromise = new Promise((_, reject) =>
@@ -321,28 +305,26 @@ export const useMealPlan = () => {
       const deletePromise = supabase
         .from('meal_plans')
         .delete()
-        .eq('id', id);
+        .eq('id', id)
+        .eq('user_id', user.id);
 
       const { error } = await Promise.race([deletePromise, timeoutPromise]) as any;
 
       if (error) throw error;
 
+      setMealPlans(prev => prev.filter(plan => plan.id !== id));
       toast({
         title: "Success",
         description: "Meal removed from plan",
       });
     } catch (error: any) {
       console.error('Error deleting meal plan:', error);
-      // Revert optimistic update on error
-      fetchMealPlans();
-      // Don't show timeout errors
-      if (error.message !== 'Delete timed out') {
-        toast({
-          title: "Error",
-          description: "Failed to remove meal",
-          variant: "destructive",
-        });
-      }
+      void fetchMealPlans();
+      toast({
+        title: 'Unable to confirm removal',
+        description: 'Refresh your meal plan before trying again.',
+        variant: 'destructive',
+      });
     }
   };
 
@@ -367,8 +349,9 @@ export const useMealPlan = () => {
         .delete()
         .eq('user_id', user.id);
 
+      const now = new Date();
+      const today = String(now.getFullYear()) + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
       if (keepPastMeals) {
-        const today = new Date().toISOString().split('T')[0];
         query = query.gte('scheduled_date', today);
       }
 
@@ -378,9 +361,8 @@ export const useMealPlan = () => {
 
       // Update local state immediately
       if (keepPastMeals) {
-        // Filter out past meals from current state
-        const today = new Date().toISOString().split('T')[0];
-        setMealPlans(prev => prev.filter(plan => plan.scheduled_date >= today));
+        // Retain only meals before today, matching the server deletion.
+        setMealPlans(prev => prev.filter(plan => plan.scheduled_date < today));
       } else {
         // Clear all meal plans
         setMealPlans([]);
@@ -393,14 +375,12 @@ export const useMealPlan = () => {
       return true;
     } catch (error: any) {
       console.error('Error clearing meal plans:', error);
-      // Don't show timeout errors
-      if (error.message !== 'Clear timed out') {
-        toast({
-          title: "Error",
-          description: "Failed to clear meal plan",
-          variant: "destructive",
-        });
-      }
+      void fetchMealPlans();
+      toast({
+        title: 'Unable to confirm meal plan was cleared',
+        description: 'Refresh your plan before retrying.',
+        variant: 'destructive',
+      });
       return false;
     }
   };
