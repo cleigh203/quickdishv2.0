@@ -106,12 +106,44 @@ export const formatGroceryShare = (items: ShoppingItem[]): string => {
 };
 const escapePrintText = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char] || char));
 
+type SharedGrocery = { item: string; amount?: string };
+const grocerySnapshotHeader = 'QuickDish grocery snapshot v1\n';
+export const parseGrocerySnapshot = (text: string): SharedGrocery[] | null => {
+  const raw = text.trim();
+  if (raw.length > 50000 || !raw.startsWith(grocerySnapshotHeader)) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw.slice(grocerySnapshotHeader.length));
+    if (!Array.isArray(parsed) || !parsed.length || parsed.length > 200) return null;
+    const names = new Set<string>();
+    const result: SharedGrocery[] = [];
+    for (const row of parsed) {
+      if (!row || typeof row.item !== 'string' || !row.item.trim() || row.item.length > 180 || (row.amount !== undefined && (typeof row.amount !== 'string' || row.amount.length > 100))) return null;
+      const item = row.item.trim().replace(/\s+/g, ' ');
+      const key = item.toLowerCase();
+      if (names.has(key)) continue;
+      names.add(key);
+      result.push({ item, amount: typeof row.amount === 'string' ? row.amount.trim().replace(/\s+/g, ' ') : '' });
+    }
+    return result;
+  } catch { return null; }
+};
+export const formatImportableGroceryList = (items: ShoppingItem[]): string | null => {
+  const snapshot = grocerySnapshotHeader + JSON.stringify(items.filter(item => !item.checked).map(item => ({ item: item.item, amount: item.amount || '' })));
+  return parseGrocerySnapshot(snapshot) ? snapshot : null;
+};
+export const newGrocerySnapshotItems = (items: SharedGrocery[], current: ShoppingItem[]): SharedGrocery[] => {
+  const names = new Set(current.map(item => item.item.trim().replace(/\s+/g, ' ').toLowerCase()));
+  return items.filter(item => !names.has(item.item.trim().replace(/\s+/g, ' ').toLowerCase()));
+};
+
 const Shopping = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const { 
     shoppingList, 
-    loading, 
+    loading,
+    saving,
+    appendItems, 
     syncError, 
     toggleItem, 
     removeItem: removeFromList, 
@@ -135,6 +167,12 @@ const Shopping = () => {
   const [pricing, setPricing] = useState<GroceryPricing>(() => emptyPricing());
   const [priceStorageFailed, setPriceStorageFailed] = useState(false);
   const [shareText, setShareText] = useState('');
+  const [snapshotText, setSnapshotText] = useState('');
+  const [importText, setImportText] = useState('');
+  const [importing, setImporting] = useState(false);
+  const importLock = useRef(false);
+  const parsedSnapshot = useMemo(() => importText.trim() ? parseGrocerySnapshot(importText) : null, [importText]);
+  const importPreview = useMemo(() => parsedSnapshot ? newGrocerySnapshotItems(parsedSnapshot, shoppingList) : [], [parsedSnapshot, shoppingList]);
   const activeOwner = user?.id || null;
   const shareOwnerRef = useRef(activeOwner);
   shareOwnerRef.current = activeOwner;
@@ -142,6 +180,9 @@ const Shopping = () => {
 
   useEffect(() => {
     setShareText('');
+    setSnapshotText('');
+    setImportText('');
+    setImporting(false);
     setShowClearDialog(false);
     setPriceStorageFailed(false);
     if (!activeOwner) { setPricing(emptyPricing()); return; }
@@ -183,6 +224,37 @@ const Shopping = () => {
       if (error instanceof DOMException && error.name === 'AbortError') return;
     }
     if (shareOwnerRef.current === activeOwner) setShareText(message);
+  };
+
+  const copyImportableList = async () => {
+    if (!activeOwner) return;
+    const snapshot = formatImportableGroceryList(shoppingList);
+    if (!snapshot) { toast({ title: 'Cannot create a snapshot', description: 'Only nonempty lists of up to 200 valid entries can be exported.' }); return; }
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(snapshot);
+        if (shareOwnerRef.current === activeOwner) toast({ title: 'Importable list copied', description: 'Send it to a household member so they can paste it into QuickDish.' });
+        return;
+      }
+    } catch { /* show manual copy field instead */ }
+    if (shareOwnerRef.current === activeOwner) setSnapshotText(snapshot);
+  };
+
+  const importSharedList = async () => {
+    if (!activeOwner || importLock.current || loading || saving || syncError || !importPreview.length) return;
+    const owner = activeOwner;
+    importLock.current = true;
+    setImporting(true);
+    try {
+      const added = await appendItems(importPreview);
+      if (shareOwnerRef.current === owner && added) {
+        setImportText('');
+        toast({ title: 'Shared groceries added', description: 'Your existing list was kept.' });
+      }
+    } finally {
+      importLock.current = false;
+      if (shareOwnerRef.current === owner) setImporting(false);
+    }
   };
 
   // Pantry names are only a display filter. Never delete groceries in response to pantry changes.
@@ -550,6 +622,17 @@ const Shopping = () => {
           {/* Progress Bar */}
          </div>
 
+        {activeOwner && <section className="mx-5 my-4 rounded-2xl border border-border bg-card p-4 space-y-3">
+          <details><summary className="cursor-pointer font-semibold">Household grocery sharing</summary>
+            <p className="text-xs text-muted-foreground my-2">Send unchecked groceries to another QuickDish user. This creates a copy, not a live shared account.</p>
+            <button type="button" onClick={copyImportableList} disabled={loading || !shoppingList.some(item => !item.checked)} className="rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-50">Copy importable list</button>
+            {snapshotText && <div className="mt-2 space-y-1"><label htmlFor="household-copy" className="text-xs">Select and copy this snapshot</label><textarea id="household-copy" readOnly value={snapshotText} rows={4} onFocus={e => e.target.select()} className="w-full rounded-lg border p-2 text-sm bg-background" /><button type="button" className="text-sm" onClick={() => setSnapshotText('')}>Close</button></div>}
+            <label htmlFor="household-import" className="block mt-4 text-sm font-medium">Import someone else's list</label>
+            <textarea id="household-import" value={importText} disabled={importing} onChange={event => setImportText(event.target.value)} maxLength={50000} placeholder="Paste the QuickDish grocery snapshot here" rows={4} className="w-full mt-2 rounded-lg border bg-background p-2 text-sm" />
+            {importText.trim() && !parsedSnapshot && <p role="alert" className="text-xs text-destructive">This is not a valid QuickDish grocery snapshot. Ask the sender to use Copy importable list.</p>}
+            {parsedSnapshot && <div className="space-y-2 mt-2"><p className="text-sm font-medium">{importPreview.length} new items · {parsedSnapshot.length - importPreview.length} already on your list</p>{importPreview.length > 0 && <ul className="max-h-40 overflow-auto rounded-lg border p-2 text-sm space-y-1">{importPreview.map(item => <li key={item.item}>{item.amount ? item.amount + ' ' : ''}{item.item}</li>)}</ul>}<button type="button" onClick={importSharedList} disabled={loading || saving || importing || !!syncError || !importPreview.length} className="rounded-lg bg-emerald-700 px-3 py-2 text-white text-sm font-medium disabled:opacity-50">{importing ? 'Adding groceries…' : 'Add new items to my list'}</button><p className="text-xs text-muted-foreground">Existing names are skipped, even if checked. Review quantities before shopping.</p></div>}
+          </details>
+        </section>}
         {shoppingList.length === 0 ? (
           <div className="px-5 py-12 text-center">
             <div className="text-6xl mb-4">🛒</div>
