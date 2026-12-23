@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useMemo, useRef, lazy, Suspense } from "react";
+import { useState, useEffect, useMemo, useRef, lazy, Suspense } from "react";
 import { useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import { Plus, X, Sparkles, Heart } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -109,6 +109,8 @@ const Generate = () => {
   const collectionParam = searchParams.get('collection');
   const ingredientsParam = searchParams.get('ingredients');
   const showAiPrompt = searchParams.get('ai') === 'true';
+  const pantryPrompt = (location.state as { pantryPrompt?: unknown } | null)?.pantryPrompt;
+  const aiPromptPrefill = typeof pantryPrompt === 'string' ? pantryPrompt.slice(0, 500) : (ingredientsParam || '').slice(0, 500);
 
   // Restore search/filter state from sessionStorage on mount
   useEffect(() => {
@@ -1335,20 +1337,19 @@ const Generate = () => {
         <div className="px-4 pt-6 pb-4">
           <Suspense fallback={<div className="text-center py-8">Loading AI generator...</div>}>
             <AiGenerationPrompt
-              searchTerm=""
+              searchTerm={aiPromptPrefill}
               onRecipeGenerated={(recipe) => {
                 // Refresh generated recipes list
                 refetchGeneratedRecipes();
                 // Navigate to the generated recipe
                 navigate(`/recipe/${recipe.id}`, {
+                  replace: true,
                   state: {
                     recipe,
                     fromCategory: selectedCategory,
                     fromViewMode: viewMode
                   }
                 });
-                // Remove ai param from URL
-                navigate('/generate', { replace: true });
               }}
             />
           </Suspense>
