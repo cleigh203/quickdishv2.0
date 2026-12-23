@@ -58,12 +58,33 @@ interface CookingModeProps {
   servingNote?: string;
 }
 
+type QuinnCommand = { action: 'next' | 'previous' | 'repeat' | 'start' | 'timer' | 'ingredients' | 'finish' | 'stop-voice' } | { action: 'custom-timer'; seconds: number };
+export const parseQuinnCommand = (transcript: string): QuinnCommand | null => {
+  const phrase = transcript.toLowerCase().trim().replace(/[,.!?]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const wake = /^(?:hey )?(?:quick\s?dish|chef quinn|quinn)\s+(.+)$/.exec(phrase);
+  if (!wake) return null;
+  const command = wake[1].trim().replace(/^(?:please )|(?: please)$/g, '');
+  if (/^(?:next|next step)$/.test(command)) return { action: 'next' };
+  if (/^(?:back|previous|previous step|go back)$/.test(command)) return { action: 'previous' };
+  if (/^(?:repeat|repeat step|read step|read this step)$/.test(command)) return { action: 'repeat' };
+  if (/^(?:start recipe|start cooking|restart recipe)$/.test(command)) return { action: 'start' };
+  if (/^(?:timer|start timer|start step timer)$/.test(command)) return { action: 'timer' };
+  if (/^(?:ingredients|read ingredients|list ingredients)$/.test(command)) return { action: 'ingredients' };
+  if (/^(?:done|finish|finish cooking|complete recipe)$/.test(command)) return { action: 'finish' };
+  if (/^(?:stop listening|stop voice control|disable voice control)$/.test(command)) return { action: 'stop-voice' };
+  const timed = /^(?:(?:set|start) (?:a )?timer for )([\d]+|[a-z]+)\s*(seconds?|minutes?|hours?)$/.exec(command);
+  if (!timed) return null;
+  const words: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60 };
+  const amount = /^\d+$/.test(timed[1]) ? Number(timed[1]) : words[timed[1]];
+  const seconds = amount * (timed[2].startsWith('h') ? 3600 : timed[2].startsWith('m') ? 60 : 1);
+  return Number.isSafeInteger(seconds) && seconds >= 6 && seconds <= 10800 ? { action: 'custom-timer', seconds } : null;
+};
+
 const CookingMode = ({ recipe, onExit, servingNote }: CookingModeProps) => {
   const [currentStep, setCurrentStep] = useState(0);
   const [showFullRecipe, setShowFullRecipe] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [lastCommand, setLastCommand] = useState<string>("");
   const [voiceSupported, setVoiceSupported] = useState(false);
   const [timers, setTimers] = useState<Timer[]>([]);
   
@@ -71,12 +92,24 @@ const CookingMode = ({ recipe, onExit, servingNote }: CookingModeProps) => {
   const completedTimersRef = useRef(new Set<string>());
   const timerSequenceRef = useRef(0);
   const recognitionRef = useRef<SpeechRecognition | null>(null);
+  const mountedRef = useRef(true);
+  const timersRef = useRef(timers);
+  timersRef.current = timers;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      isListeningRef.current = false;
+      const recognition = recognitionRef.current;
+      recognitionRef.current = null;
+      try { recognition?.abort(); } catch { /* already stopped */ }
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    };
+  }, []);
   const currentStepRef = useRef(currentStep);
   const isListeningRef = useRef(false);
   const isSpeakingRef = useRef(false); // Track if TTS is active
   const lastCommandTimeRef = useRef<{ time: number; lastCmd: string }>({ time: 0, lastCmd: '' });
-  const hasAutoReadOnStartRef = useRef(false);
-  const hasReadInitialStep = useRef(false);
   const { toast } = useToast();
 
   // Update refs
@@ -203,194 +236,100 @@ const CookingMode = ({ recipe, onExit, servingNote }: CookingModeProps) => {
 
   // --- CORE FUNCTIONALITY: TTS & MIC CONTROL ---
 
-  // 1. Speak text - STOPS MIC, SPEAKS, THEN RESTARTS MIC
   const speakText = async (text: string) => {
-    console.log('?? [V4-CLEAN] Speaking:', text.substring(0, 50));
-
-    // Remember if voice control was active
-    const wasListening = isListeningRef.current; 
-    
-    // MARK SPEAKING START - prevents onend from auto-restarting
+    if (!mountedRef.current || isSpeakingRef.current || !text.trim()) return;
     isSpeakingRef.current = true;
     setIsSpeaking(true);
-
-    // STOP MIC BEFORE SPEAKING
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-        recognitionRef.current = null;
-        console.log('?? [V4-CLEAN] Mic stopped for TTS');
-      } catch (e) {
-        console.log('Mic already stopped');
-      }
-    }
-    
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    try { recognition?.abort(); } catch { /* already stopped */ }
     try {
-      // Check if we're on native (Capacitor) or web
       const isNative = typeof (window as any).Capacitor !== 'undefined' && (window as any).Capacitor.isNativePlatform();
-      
       if (isNative) {
-        // Use Capacitor TextToSpeech for native apps
         const { TextToSpeech } = await import('@capacitor-community/text-to-speech');
-        await TextToSpeech.speak({
-          text: text,
-          lang: 'en-US',
-          rate: 0.9,
-          pitch: 1.0,
-          volume: 1.0,
-          category: 'playback',
-        });
-        console.log('? [V4-CLEAN] TTS done (native)');
+        if (!mountedRef.current) return;
+        await TextToSpeech.speak({ text, lang: 'en-US', rate: 0.9, pitch: 1.0, volume: 1.0, category: 'playback' });
       } else {
-        // Use Web Speech API for web browsers
-        return new Promise<void>((resolve, reject) => {
-          if (!('speechSynthesis' in window)) {
-            reject(new Error('Speech synthesis not supported'));
-            return;
-          }
-
-          // Cancel any ongoing speech
-          window.speechSynthesis.cancel();
-
+        if (!('speechSynthesis' in window)) throw new Error('Speech synthesis is unavailable');
+        await new Promise<void>((resolve, reject) => {
           const utterance = new SpeechSynthesisUtterance(text);
           utterance.lang = 'en-US';
           utterance.rate = 0.9;
-          utterance.pitch = 1.0;
-          utterance.volume = 1.0;
-
-          utterance.onend = () => {
-            console.log('? [V4-CLEAN] TTS done (web)');
-            // MARK SPEAKING END
-            isSpeakingRef.current = false;
-            setIsSpeaking(false);
-
-            // RESTART MIC AFTER TTS FINISHES (if voice control was active)
-            if (wasListening) {
-              console.log('?? [V4-CLEAN] Restarting mic after TTS...');
-              if (!recognitionRef.current) {
-                setTimeout(() => {
-                  startMicListening();
-                }, 200);
-              }
-            } else {
-              console.log('?? [V4-CLEAN] NOT restarting - wasListening is false');
-            }
-            resolve();
-          };
-
-          utterance.onerror = (event) => {
-            console.error('? [V4-CLEAN] TTS error (web):', event);
-            isSpeakingRef.current = false;
-            setIsSpeaking(false);
-            // Try to recover mic if TTS fails
-            if (wasListening) {
-              startMicListening();
-            }
-            reject(event);
-          };
-
+          utterance.onend = () => resolve();
+          utterance.onerror = () => reject(new Error('Unable to read aloud'));
           window.speechSynthesis.speak(utterance);
         });
       }
-      
-      // For native, mark speaking end after promise resolves
-      if (isNative) {
-        // MARK SPEAKING END
-        isSpeakingRef.current = false;
-        setIsSpeaking(false);
-
-        // RESTART MIC AFTER TTS FINISHES (if voice control was active)
-        if (wasListening) {
-          console.log('?? [V4-CLEAN] Restarting mic after TTS...');
-          if (!recognitionRef.current) {
-            setTimeout(() => {
-              startMicListening();
-            }, 200);
-          }
-        } else {
-          console.log('?? [V4-CLEAN] NOT restarting - wasListening is false');
-        }
-      }
-    } catch (error) {
-      console.error('? [V4-CLEAN] TTS error:', error);
+    } catch {
+      if (mountedRef.current) toast({ title: 'Read aloud unavailable', description: 'You can still follow the instructions on screen.', variant: 'destructive' });
+    } finally {
       isSpeakingRef.current = false;
-      setIsSpeaking(false);
-      // Try to recover mic if TTS fails
-      if (wasListening) {
-        startMicListening();
+      if (mountedRef.current) {
+        setIsSpeaking(false);
+        if (isListeningRef.current) setTimeout(() => startMicListening(), 250);
       }
     }
   };
 
-  // 2. Handle Commands
-  const handleVoiceCommand = (command: string) => {
-    const cmd = command.toLowerCase().trim();
-    console.log('?? Command received:', cmd);
-    console.log('?? Call stack:', new Error().stack?.split('\n')[2]);
-    
-    // Cooldown
-    const now = Date.now();
-    if (now - lastCommandTimeRef.current.time < 1000 && cmd === lastCommandTimeRef.current.lastCmd) {
-      console.log('?? [V4-CLEAN] BLOCKED by cooldown');
-      return;
-    }
-    lastCommandTimeRef.current = { time: now, lastCmd: cmd };
-    setLastCommand(cmd);
-    setTimeout(() => setLastCommand(""), 3000);
-    
-    console.log('? [V4-CLEAN] Command EXECUTING:', cmd);
+  const readStep = (step: number) => {
+    const instruction = recipe.instructions[step]?.replace(/^\d+\.\s*/, '').replace(/\[|\]/g, '') || '';
+    if (instruction) void speakText('Step ' + (step + 1) + '. ' + instruction);
+  };
 
-    // LOGIC
-    if (cmd.includes('next')) {
-      const newStep = Math.min(currentStepRef.current + 1, recipe.instructions.length - 1);
-      setCurrentStep(newStep);
-      const instruction = recipe.instructions[newStep]?.replace(/^\d+\.\s*/, '').replace(/\[|\]/g, '') || '';
-      const prefix = newStep === recipe.instructions.length - 1 ? "Final step." : `Step ${newStep + 1}.`;
-      speakText(`${prefix} ${instruction}`);
-    }
-    else if (cmd.includes('back') || cmd.includes('previous')) {
-      const newStep = Math.max(currentStepRef.current - 1, 0);
-      setCurrentStep(newStep);
-      const instruction = recipe.instructions[newStep]?.replace(/^\d+\.\s*/, '').replace(/\[|\]/g, '') || '';
-      speakText(`Step ${newStep + 1}. ${instruction}`);
-    }
-    else if (cmd.includes('start') && (cmd.includes('recipe') || cmd.includes('cooking'))) {
-      setCurrentStep(0);
-      const instruction = recipe.instructions[0]?.replace(/^\d+\.\s*/, '').replace(/\[|\]/g, '') || '';
-      speakText(`Starting ${recipe.name}. ${servingNote ? servingNote + ' ' : ''}Step 1. ${instruction}`);
-    }
-    else if (cmd.includes('repeat')) {
-      const step = currentStepRef.current;
-      const instruction = recipe.instructions[step]?.replace(/^\d+\.\s*/, '').replace(/\[|\]/g, '') || '';
-      speakText(`Step ${step + 1}. ${instruction}`);
-    }
-    else if (cmd.includes('timer')) {
-      const step = currentStepRef.current;
-      const instruction = recipe.instructions[step] || '';
-      const times = parseTimeFromInstruction(instruction);
-      if (times.length > 0) {
-        startTimer(step + 1, times[0]);
-        speakText(`Timer started for ${formatDuration(times[0])}`);
-      } else {
-        speakText("No timer found in this step");
+  const handleVoiceCommand = (command: QuinnCommand) => {
+    if (!mountedRef.current || !isListeningRef.current || isSpeakingRef.current) return;
+    const key = command.action === 'custom-timer' ? command.action + ':' + command.seconds : command.action;
+    const now = Date.now();
+    if (now - lastCommandTimeRef.current.time < 1000 && key === lastCommandTimeRef.current.lastCmd) return;
+    lastCommandTimeRef.current = { time: now, lastCmd: key };
+    const step = currentStepRef.current;
+    switch (command.action) {
+      case 'next': {
+        const next = Math.min(step + 1, recipe.instructions.length - 1);
+        if (next <= step) { void speakText('You are on the final step. Say Chef Quinn finish when you are ready.'); return; }
+        currentStepRef.current = next;
+        setCurrentStep(next);
+        readStep(next);
+        return;
       }
-    }
-    else if (cmd.includes('done') || cmd.includes('finish') || cmd.includes('complete')) {
-      // Exit cooking mode
-      speakText("Cooking complete! Enjoy your meal!");
-      setTimeout(() => {
-        handleExit();
-      }, 1000); // Give TTS time to start
+      case 'previous': {
+        const previous = Math.max(step - 1, 0);
+        currentStepRef.current = previous;
+        setCurrentStep(previous);
+        readStep(previous);
+        return;
+      }
+      case 'start':
+        currentStepRef.current = 0;
+        setCurrentStep(0);
+        void speakText('Starting ' + recipe.name + '. ' + (servingNote ? servingNote + ' ' : '') + 'Step 1. ' + (recipe.instructions[0] || ''));
+        return;
+      case 'repeat': readStep(step); return;
+      case 'ingredients':
+        void speakText('Recipe ingredients: ' + recipe.ingredients.map(ingredient => formatIngredient(ingredient)).join('. '));
+        return;
+      case 'timer':
+      case 'custom-timer': {
+        const seconds = command.action === 'custom-timer' ? command.seconds : parseTimeFromInstruction(recipe.instructions[step] || '')[0];
+        if (!seconds) { void speakText('No timer found in this step. Say Chef Quinn set timer for five minutes, or use a custom timer.'); return; }
+        if (timersRef.current.some(timer => timer.stepNumber === step + 1 && timer.totalSeconds === seconds && timer.remainingSeconds > 0)) { void speakText('A timer for that duration is already active on this step.'); return; }
+        startTimer(step + 1, seconds);
+        void speakText('Timer started for ' + formatDuration(seconds));
+        return;
+      }
+      case 'stop-voice': void toggleVoiceControl(); return;
+      case 'finish':
+        if (timersRef.current.some(timer => timer.remainingSeconds > 0)) { void speakText('You still have active or paused timers. Finish or cancel them on screen before exiting.'); return; }
+        isListeningRef.current = false;
+        void speakText('Cooking complete! Enjoy your meal!').then(() => { if (mountedRef.current) void handleExit(); });
+        return;
     }
   };
 
   // 3. CONTINUOUS VOICE CONTROL - WITH WAKE WORD (using Web Speech API)
   // Helper to start mic listening
   const startMicListening = () => {
-    if (!isListeningRef.current) {
-      console.log('?? [V4-CLEAN] Voice control is OFF');
-      return;
-    }
+    if (!mountedRef.current || !isListeningRef.current || isSpeakingRef.current || recognitionRef.current) return;
 
     try {
       console.log('?? [V4-CLEAN] Starting continuous listening...');
@@ -414,74 +353,38 @@ const CookingMode = ({ recipe, onExit, servingNote }: CookingModeProps) => {
       }
 
       recognition.onstart = () => {
-        setIsListening(true); // Update UI state
-        console.log('?? [V4-CLEAN] Listening for "Quick Dish"...');
+        if (recognitionRef.current !== recognition || !isListeningRef.current || !mountedRef.current) { try { recognition.abort(); } catch { /* stopped */ } return; }
+        setIsListening(true);
       };
-
-      recognition.onresult = (event: any) => {
-        // Loop through results for continuous recognition
+      recognition.onresult = (event: SpeechRecognitionEvent) => {
+        if (recognitionRef.current !== recognition || !isListeningRef.current || isSpeakingRef.current) return;
         for (let i = event.resultIndex; i < event.results.length; i++) {
-            const result = event.results[i];
-            if (result && result[0]) {
-                const transcript = result[0].transcript.toLowerCase().trim();
-                
-                // Only process final results or high confidence interim
-                if (result.isFinal) {
-                    console.log('?? [V4-CLEAN] Final heard:', transcript);
-                    const hasWakeWord = transcript.includes('quick dish') || transcript.includes('quickdish');
-            
-                    if (hasWakeWord) {
-                        console.log('? [V4-CLEAN] Wake word detected! Processing command...');
-                        handleVoiceCommand(transcript);
-                        // Note: handleVoiceCommand calls speakText, which handles the mic stop/restart
-                    } else {
-                        console.log('? [V4-CLEAN] No wake word - ignoring');
-                        // Continues listening...
-                    }
-                }
-            }
+          const result = event.results[i];
+          if (!result?.isFinal || !result[0]) continue;
+          const command = parseQuinnCommand(result[0].transcript);
+          if (command) { handleVoiceCommand(command); break; }
         }
       };
-
       recognition.onend = () => {
-        console.log('?? [V4-CLEAN] Mic ended');
+        if (recognitionRef.current !== recognition) return;
         recognitionRef.current = null;
-        
-        // CRITICAL FIX: Only auto-restart if we are NOT speaking (TTS)
-        // If we are speaking, speakText will handle the restart after TTS is done
-        if (isListeningRef.current && !isSpeakingRef.current) {
-           console.log('?? [V4-CLEAN] Auto-restarting mic (not speaking)...');
-           // Increased delay to reduce beeping frequency
-           setTimeout(() => startMicListening(), 1000);
-        } else if (!isListeningRef.current) {
-           setIsListening(false);
-           console.log('?? [V4-CLEAN] Stopped (user disabled)');
-        } else {
-           console.log('?? [V4-CLEAN] Paused for TTS (will resume after speech)');
-        }
+        if (mountedRef.current && isListeningRef.current && !isSpeakingRef.current) setTimeout(() => startMicListening(), 1000);
       };
-
       recognition.onerror = (event: any) => {
-        console.error('? [V4-CLEAN] Error:', event.error);
-        // If aborted (usually by us stopping it) or no-speech, just ignore or restart if needed
-        if (isListeningRef.current && !isSpeakingRef.current) {
-           if (event.error === 'aborted' || event.error === 'no-speech' || event.error === 'no-speech') {
-              // Ignore aborted and no-speech errors to prevent unnecessary restarts/beeping
-              // Rely on onend to restart if needed.
-              return;
-           } else {
-              console.log('?? [V4-CLEAN] Error, restarting mic...');
-              // Increased delay to reduce beeping frequency
-              setTimeout(() => startMicListening(), 1000);
-           }
-        }
+        if (recognitionRef.current !== recognition || !mountedRef.current) return;
+        if (event.error === 'aborted' || event.error === 'no-speech') return;
+        isListeningRef.current = false;
+        recognitionRef.current = null;
+        setIsListening(false);
+        try { recognition.abort(); } catch { /* stopped */ }
+        toast({ title: 'Voice control stopped', description: 'Check microphone permission or connection, then enable voice control again.', variant: 'destructive' });
       };
-
-      recognition.start();
       recognitionRef.current = recognition;
-      
+      recognition.start();
     } catch (error) {
       console.error('? [V4-CLEAN] Failed to start:', error);
+      recognitionRef.current = null;
+      isListeningRef.current = false;
       toast({ title: "Voice control failed", variant: "destructive" });
       setIsListening(false);
     }
@@ -565,16 +468,12 @@ const CookingMode = ({ recipe, onExit, servingNote }: CookingModeProps) => {
 
   // Handle exit - stop voice recognition before exiting
   const handleExit = async () => {
-    if (isListeningRef.current) {
-       setIsListening(false);
-       isListeningRef.current = false;
-       if (recognitionRef.current) {
-          try {
-             recognitionRef.current.abort();
-             recognitionRef.current = null;
-          } catch(e) {}
-       }
-    }
+    isListeningRef.current = false;
+    setIsListening(false);
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    try { recognition?.abort(); } catch { /* stopped */ }
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     onExit();
   };
 
@@ -690,6 +589,8 @@ const CookingMode = ({ recipe, onExit, servingNote }: CookingModeProps) => {
           {currentInstruction}
         </p>
 
+        <button type="button" onClick={() => readStep(currentStep)} disabled={isSpeaking} className="mb-4 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 font-semibold text-emerald-800 disabled:opacity-60"><Volume2 size={18} /> {isSpeaking ? 'Reading step…' : 'Read step aloud'}</button>
+
         {/* Ingredients for this step only */}
         {stepIngredients.length > 0 && (
           <div className="mb-6 p-6 bg-green-50 rounded-xl border-2 border-green-200">
@@ -751,8 +652,9 @@ const CookingMode = ({ recipe, onExit, servingNote }: CookingModeProps) => {
             {isListening && (
               <div className="mt-4 p-4 bg-gradient-to-br from-blue-50 to-indigo-50 rounded-xl border-2 border-blue-200">
                 <h3 className="text-lg font-bold text-blue-900 mb-3 flex items-center gap-2">
-                  <Mic size={18} /> Voice Commands
+                  <Mic size={18} /> Chef Quinn Voice Commands
                 </h3>
+                <p className="mb-3 text-xs text-blue-900">Say “Chef Quinn” or “Quick Dish” followed by a command.</p>
                 <div className="space-y-2 text-sm">
                   <div className="flex items-start gap-2">
                     <span className="text-blue-600"><Play size={16} /></span>
@@ -792,12 +694,13 @@ const CookingMode = ({ recipe, onExit, servingNote }: CookingModeProps) => {
                   <div className="flex items-start gap-2">
                     <span className="text-blue-600"><CheckCircle size={16} /></span>
                     <div>
-                      <p className="font-semibold text-gray-900">"Quick Dish Done"</p>
-                      <p className="text-gray-600 text-xs">Finish recipe and exit</p>
+                      <p className="font-semibold text-gray-900">"Chef Quinn Finish"</p>
+                      <p className="text-gray-600 text-xs">Finish and exit when no timers are active</p>
                     </div>
                   </div>
                 </div>
                 
+                <div className="mt-3 text-sm space-y-1 text-gray-900"><p><strong>“Chef Quinn set timer for five minutes”</strong> — custom timer</p><p><strong>“Chef Quinn read ingredients”</strong> — read recipe ingredients</p><p><strong>“Chef Quinn stop listening”</strong> — disable the microphone</p></div>
                 {/* Volume Tip */}
                 <div className="mt-4 pt-3 border-t border-blue-200">
                   <div className="flex items-start gap-2 text-xs text-blue-800">
