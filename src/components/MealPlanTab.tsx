@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useSmartNavigation } from "@/hooks/useSmartNavigation";
 import { Card, CardContent } from "@/components/ui/card";
@@ -31,12 +31,48 @@ import { usePantryItems } from "@/hooks/usePantryItems";
 import { LoadingScreen } from "@/components/LoadingScreen";
 import { supabase } from "@/integrations/supabase/client";
 
+import type { Recipe } from "@/types/recipe";
+import { useAllRecipes } from "@/hooks/useAllRecipes";
+
+interface DinnerPlanDraft { date: string; recipe: Recipe }
+interface ExistingMeal { scheduled_date: string; meal_type: string; recipe_id: string }
+
+export const suggestDinnerWeek = (recipes: Recipe[], existing: ExistingMeal[], today = new Date(), random = Math.random): DinnerPlanDraft[] => {
+  const dates = Array.from({ length: 7 }, (_, offset) => format(addDays(startOfDay(today), offset), 'yyyy-MM-dd'));
+  const occupied = new Set(existing.filter(meal => meal.meal_type?.toLowerCase() === 'dinner').map(meal => meal.scheduled_date));
+  const alreadyPlanned = new Set(existing.filter(meal => dates.includes(meal.scheduled_date)).map(meal => meal.recipe_id));
+  const seenIds = new Set<string>();
+  const seenNames = new Set<string>();
+  const candidates = recipes.filter(recipe => {
+    if (!recipe.id || !recipe.name?.trim() || alreadyPlanned.has(recipe.id) || seenIds.has(recipe.id) || seenNames.has(recipe.name.trim().toLowerCase()) || !recipe.ingredients?.length || !recipe.instructions?.length) return false;
+    const labels = [recipe.category || '', ...(recipe.tags || [])].join(' ');
+    if (!/\b(dinner|lunch|main|entree|entrée)\b/i.test(labels) || /\b(dessert|beverage|drink|snack|breakfast)\b/i.test(labels)) return false;
+    seenIds.add(recipe.id);
+    seenNames.add(recipe.name.trim().toLowerCase());
+    return true;
+  });
+  for (let index = candidates.length - 1; index > 0; index--) {
+    const other = Math.floor(random() * (index + 1));
+    [candidates[index], candidates[other]] = [candidates[other], candidates[index]];
+  }
+  const openDates = dates.filter(date => !occupied.has(date));
+  return openDates.slice(0, candidates.length).map((date, index) => ({ date, recipe: candidates[index] }));
+};
+
+
 export const MealPlanTab = () => {
   const navigate = useNavigate(); // For non-recipe navigation
   const location = useLocation();
   const { user } = useAuth();
   const { recipes: allRecipes } = useRecipes();
-  const { mealPlans, deleteMealPlan, clearAllMealPlans, loading: mealPlansLoading, refreshMealPlans } = useMealPlan();
+  const { mealPlans, addMealPlan, deleteMealPlan, clearAllMealPlans, loading: mealPlansLoading, refreshMealPlans } = useMealPlan();
+  const { allRecipes: recipeCatalog, isLoading: dinnerCatalogLoading } = useAllRecipes(Boolean(user));
+  const [dinnerDraft, setDinnerDraft] = useState<DinnerPlanDraft[]>([]);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const draftLock = useRef(false);
+  const currentOwner = useRef(user?.id);
+  currentOwner.current = user?.id;
+  useEffect(() => { setDinnerDraft([]); setSavingDraft(false); }, [user?.id]);
   const { incrementTimesCooked } = useSavedRecipes();
   const { replaceList } = useShoppingList();
   const { fetchPantryItems, loading: pantryLoading } = usePantryItems();
@@ -48,8 +84,8 @@ export const MealPlanTab = () => {
 
   // Combine all recipe sources
   const allAvailableRecipes = useMemo(() => {
-    return [...allRecipes, ...generatedRecipes, ...verifiedRecipes];
-  }, [generatedRecipes, verifiedRecipes]);
+    return [...new Map([...allRecipes, ...recipeCatalog, ...generatedRecipes, ...verifiedRecipes].map(recipe => [recipe.id, recipe] as const)).values()];
+  }, [allRecipes, recipeCatalog, generatedRecipes, verifiedRecipes]);
 
   // Map of recipe_id (TEXT) -> basic recipe info (from Supabase)
   // recipe_id can be either a UUID from recipes table or an AI recipe ID like "ai-123-abc"
@@ -515,6 +551,65 @@ export const MealPlanTab = () => {
     refreshMealPlans();
   }, [location.pathname, refreshMealPlans]);
 
+  const makeDinnerDraft = () => {
+    if (!user || draftLock.current) return;
+    const suggested = suggestDinnerWeek(recipeCatalog, mealPlans);
+    setDinnerDraft(suggested);
+    if (!suggested.length) toast({ title: 'No new dinners to suggest', description: 'Your next seven days may already be filled, or the catalog has no eligible recipes.' });
+  };
+
+  const saveDinnerDraft = async () => {
+    if (!user || draftLock.current || !dinnerDraft.length) return;
+    const owner = user.id;
+    draftLock.current = true;
+    setSavingDraft(true);
+    const remaining: DinnerPlanDraft[] = [];
+    let added = 0;
+    let skipped = 0;
+    try {
+      const occupied = new Set(mealPlans.filter(meal => meal.meal_type?.toLowerCase() === 'dinner').map(meal => meal.scheduled_date));
+      for (const entry of dinnerDraft) {
+        if (currentOwner.current !== owner) break;
+        if (occupied.has(entry.date)) { skipped++; continue; }
+        if (entry.date < format(new Date(), 'yyyy-MM-dd')) { skipped++; continue; }
+        try {
+          const success = await addMealPlan(entry.recipe.id, entry.date, 'dinner');
+          if (success) { added++; occupied.add(entry.date); }
+          else remaining.push(entry);
+        } catch {
+          remaining.push(entry);
+        }
+      }
+      if (currentOwner.current === owner) {
+        setDinnerDraft(remaining);
+        await refreshMealPlans();
+        toast({ title: added ? 'Dinner plan updated' : 'No new dinners added', description: added + ' added' + (skipped ? ', ' + skipped + ' skipped (existing or past date)' : '') + (remaining.length ? ', ' + remaining.length + ' not confirmed; review and retry.' : '.') });
+      }
+    } finally {
+      draftLock.current = false;
+      if (currentOwner.current === owner) setSavingDraft(false);
+    }
+  };
+
+  const weeklyPlanner = (
+    <Card className="border-emerald-200 bg-gradient-to-br from-emerald-50 to-white text-left">
+      <CardContent className="p-4 sm:p-5">
+        <h3 className="font-bold text-lg flex items-center gap-2"><Calendar className="w-5 h-5 text-emerald-700"/> Plan the next 7 dinners</h3>
+        <p className="text-sm text-muted-foreground mt-1">Get recipe suggestions for open dinner dates. Review before adding. Existing meals stay unchanged.</p>
+        <Button type="button" variant="outline" onClick={makeDinnerDraft} disabled={savingDraft || dinnerCatalogLoading} className="mt-3">{dinnerCatalogLoading ? 'Loading recipes…' : dinnerDraft.length ? 'Try different recipes' : 'Suggest dinners'}</Button>
+        {dinnerDraft.length > 0 && (
+          <div className="mt-4 space-y-3">
+            <ul className="rounded-xl border border-emerald-100 bg-white divide-y divide-emerald-100">
+              {dinnerDraft.map(entry => <li key={entry.date} className="p-3 flex items-center gap-3"><span className="text-xs font-semibold text-emerald-800 shrink-0">{format(new Date(entry.date + 'T00:00:00'), 'EEE, MMM d')}</span><span className="text-sm font-medium flex-1">{entry.recipe.name}</span><button type="button" aria-label={'Remove ' + entry.recipe.name + ' from proposal'} disabled={savingDraft} onClick={() => setDinnerDraft(draft => draft.filter(item => item.date !== entry.date))} className="text-muted-foreground p-1"><Trash2 className="w-4 h-4"/></button></li>)}
+            </ul>
+            <p className="text-xs text-muted-foreground">Review ingredients and dietary needs before confirming.</p>
+            <div className="flex flex-wrap gap-2"><Button type="button" onClick={saveDinnerDraft} disabled={savingDraft}>{savingDraft ? 'Saving meals…' : 'Add ' + dinnerDraft.length + ' dinners'}</Button><Button type="button" variant="ghost" disabled={savingDraft} onClick={() => setDinnerDraft([])}>Cancel suggestions</Button></div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+
   // Show loading screen while data is being fetched
   if (mealPlansLoading) {
     return (
@@ -529,13 +624,16 @@ export const MealPlanTab = () => {
 
   if (sortedMealPlans.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-16 px-4 text-center">
+      <div className="space-y-6 px-4 py-6">
+        {weeklyPlanner}
+        <div className="flex flex-col items-center justify-center py-8 text-center">
         <Calendar className="w-16 h-16 text-muted-foreground mb-4" />
         <h3 className="text-xl font-semibold mb-2">No meals planned yet</h3>
         <p className="text-muted-foreground mb-6">Browse recipes and add them to your meal plan</p>
         <Button onClick={() => navigate('/generate')} className="bg-primary hover:bg-primary/90">
           Browse Recipes
         </Button>
+        </div>
       </div>
     );
   }
@@ -543,6 +641,7 @@ export const MealPlanTab = () => {
   return (
     <>
       <div className="space-y-6 pb-24">
+        {weeklyPlanner}
         {upcomingMeals.length > 0 && (
           <Card className="border-primary/20">
             <CardContent className="p-4">
