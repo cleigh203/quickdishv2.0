@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Html5Qrcode } from "html5-qrcode";
+import { Html5Qrcode, Html5QrcodeSupportedFormats } from "html5-qrcode";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Camera, X, AlertCircle } from "lucide-react";
@@ -14,129 +14,91 @@ interface BarcodeScannerProps {
 export const BarcodeScanner = ({ open, onOpenChange, onScan, onError }: BarcodeScannerProps) => {
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string>("");
-  const scannerRef = useRef<Html5Qrcode | null>(null);
   const scannerIdRef = useRef("barcode-scanner-" + Date.now());
+  const acceptingRef = useRef(false);
+  const callbacksRef = useRef({ onScan, onOpenChange, onError });
+  callbacksRef.current = { onScan, onOpenChange, onError };
 
   useEffect(() => {
-    if (open && !scanning) {
-      startScanner();
-    }
+    if (!open) return;
+    let disposed = false;
+    let accepted = false;
+    let started = false;
+    let scanner: Html5Qrcode | null = null;
+    let stopping: Promise<void> | null = null;
+    acceptingRef.current = true;
+    setScanning(false);
+    setError("");
 
+    const releaseCamera = async () => {
+      if (!scanner || !started) return;
+      if (stopping) return stopping;
+      const instance = scanner;
+      stopping = (async () => {
+        try { await instance.stop(); } catch { /* already stopped */ }
+        try { instance.clear(); } catch { /* view may already be closed */ }
+        started = false;
+      })();
+      return stopping;
+    };
+
+    const start = async () => {
+      if (disposed) return;
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error('Camera access is unavailable in this browser. Enter the barcode manually.');
+        }
+        scanner = new Html5Qrcode(scannerIdRef.current, {
+          formatsToSupport: [Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8, Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.UPC_E, Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.ITF],
+          verbose: false,
+        });
+        await scanner.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: (w, h) => ({ width: Math.floor(w * 0.85), height: Math.max(40, Math.floor(h * 0.45)) }) },
+          (decodedText) => {
+            const barcode = decodedText.trim();
+            if (disposed || accepted || !acceptingRef.current || !/^\d{6,14}$/.test(barcode)) return;
+            accepted = true;
+            acceptingRef.current = false;
+            try { navigator.vibrate?.(100); } catch { /* optional feedback */ }
+            callbacksRef.current.onScan(barcode);
+            callbacksRef.current.onOpenChange(false);
+            void releaseCamera();
+          },
+          () => { /* No barcode yet; keep scanning. */ }
+        );
+        started = true;
+        if (disposed || accepted || !acceptingRef.current) {
+          await releaseCamera();
+        } else {
+          setScanning(true);
+        }
+      } catch (err: any) {
+        if (disposed || accepted) return;
+        setScanning(false);
+        const message = String(err?.message || err || '');
+        setError(/permission|notallowed|denied/i.test(message + ' ' + err?.name)
+          ? 'Camera permission was denied. You can enter the barcode manually.'
+          : 'Camera could not start. You can enter the barcode manually.');
+      }
+    };
+    const frame = requestAnimationFrame(() => { void start(); });
     return () => {
-      stopScanner();
+      disposed = true;
+      acceptingRef.current = false;
+      cancelAnimationFrame(frame);
+      void releaseCamera();
     };
   }, [open]);
 
-  const startScanner = async () => {
-    try {
-      setError("");
-      const scannerId = scannerIdRef.current;
-      
-      // Create scanner instance
-      const scanner = new Html5Qrcode(scannerId);
-      scannerRef.current = scanner;
-
-      // First, check and request camera permissions
-      try {
-        const devices = await Html5Qrcode.getCameras();
-        if (devices.length === 0) {
-          throw new Error("No camera found on this device.");
-        }
-      } catch (permissionErr: any) {
-        console.error("Camera permission error:", permissionErr);
-        // If permission is denied, we'll catch it in the start() call
-      }
-
-      // Request camera permission and start scanning
-      await scanner.start(
-        { facingMode: "environment" }, // Use back camera
-        {
-          fps: 10,
-          qrbox: { width: 250, height: 250 },
-          aspectRatio: 1.0,
-        },
-        (decodedText) => {
-          // Successfully scanned
-          handleSuccessfulScan(decodedText);
-        },
-        (errorMessage) => {
-          // Scanning error (usually just "no barcode found")
-          // We can ignore these as they happen continuously
-          // Only log if it's not a common "not found" error
-          if (!errorMessage.includes("NotFoundException") && !errorMessage.includes("No MultiFormat Readers")) {
-            console.debug("Scanning:", errorMessage);
-          }
-        }
-      );
-
-      setScanning(true);
-    } catch (err: any) {
-      console.error("Scanner error:", err);
-      let errorMessage = "Unable to start camera. Please try manual entry.";
-      
-      if (err.name === "NotAllowedError" || err.message?.includes("permission")) {
-        errorMessage = "Camera access denied. Please enable camera permissions in your device settings and try again.";
-        setError(errorMessage);
-      } else if (err.name === "NotFoundError" || err.message?.includes("No camera")) {
-        errorMessage = "No camera found on this device.";
-        setError(errorMessage);
-      } else if (err.message) {
-        errorMessage = err.message;
-        setError(errorMessage);
-      } else {
-        setError(errorMessage);
-      }
-      
-      // Don't immediately trigger manual entry - let user see the error and choose
-      // The "Enter Manually" button is already available in the UI
-      setScanning(false);
-      
-      // Only trigger onError callback for permission errors, not for other errors
-      // This allows the user to see the error message and manually choose to enter barcode
-      if (err.name === "NotAllowedError" || err.message?.includes("permission")) {
-        // For permission errors, we can offer manual entry
-        if (onError) {
-          // Don't call onError immediately - let user see the error first
-          // They can click "Enter Manually" button if needed
-        }
-      }
-    }
-  };
-
-  const stopScanner = async () => {
-    if (scannerRef.current) {
-      try {
-        await scannerRef.current.stop();
-        scannerRef.current = null;
-      } catch (err) {
-        console.error("Error stopping scanner:", err);
-      }
-    }
-    setScanning(false);
-  };
-
-  const handleSuccessfulScan = async (barcode: string) => {
-    // Provide feedback
-    if (navigator.vibrate) {
-      navigator.vibrate(200);
-    }
-
-    // Stop scanner
-    await stopScanner();
-
-    // Close dialog and pass barcode to parent
-    onScan(barcode);
-    onOpenChange(false);
-  };
-
   const handleManualEntry = () => {
-    stopScanner();
+    acceptingRef.current = false;
     onOpenChange(false);
-    // Parent can show manual entry form
+    onError?.();
   };
 
   const handleClose = () => {
-    stopScanner();
+    acceptingRef.current = false;
     onOpenChange(false);
   };
 
@@ -159,7 +121,7 @@ export const BarcodeScanner = ({ open, onOpenChange, onScan, onError }: BarcodeS
             <div
               id={scannerIdRef.current}
               className="rounded-lg overflow-hidden border-2 border-primary/20"
-              style={{ minHeight: "300px" }}
+              style={{ minHeight: "250px" }}
             />
             {!scanning && !error && (
               <div className="absolute inset-0 flex items-center justify-center bg-background/80">
@@ -182,7 +144,7 @@ export const BarcodeScanner = ({ open, onOpenChange, onScan, onError }: BarcodeS
           {/* Instructions */}
           {scanning && !error && (
             <p className="text-sm text-center text-muted-foreground">
-              Point camera at product barcode
+              Align the product barcode inside the scan area
             </p>
           )}
 
