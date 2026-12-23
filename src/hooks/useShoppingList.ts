@@ -378,6 +378,59 @@ export const useShoppingList = () => {
     });
   }, [updateShoppingList]);
 
+  // Add planned groceries without replacing unrelated or completed grocery entries.
+  const appendItems = useCallback(async (newItems: Omit<ShoppingItem, 'id' | 'checked'>[]): Promise<boolean> => {
+    if (!user || !listId || fetchInProgressRef.current || isSavingRef.current || pendingUpdateRef.current) {
+      toast({ title: 'Shopping list not ready', description: 'Allow your list to finish syncing, then try again.', variant: 'destructive' });
+      return false;
+    }
+    const incoming = newItems.filter(item => typeof item.item === 'string' && item.item.trim());
+    if (!incoming.length) return false;
+    const owner = user.id;
+    const targetListId = listId;
+    const normalize = (name: string) => name.trim().toLowerCase();
+    isSavingRef.current = true;
+    setSaving(true);
+    try {
+      const { data, error } = await supabase.from('shopping_lists')
+        .select('items, updated_at').eq('id', targetListId).eq('user_id', owner).single();
+      if (error) throw error;
+      if (activeUserRef.current !== owner) return false;
+      if (!data || !Array.isArray(data.items)) throw new Error('Cannot read the existing shopping list');
+      const existing = data.items as unknown as ShoppingItem[];
+      if (existing.some(item => !item || typeof item.item !== 'string' || !Number.isFinite(item.id))) {
+        throw new Error('Existing items could not be read safely');
+      }
+      const matchingNames = new Set(incoming.map(item => normalize(item.item)));
+      const maxId = existing.reduce((max, item) => Math.max(max, item.id), 0);
+      const merged = deduplicateShoppingList([
+        ...existing.filter(item => !item.checked || !matchingNames.has(normalize(item.item))),
+        ...incoming.map((item, index) => ({ ...item, item: item.item.trim(), id: maxId + index + 1, checked: false })),
+      ]);
+      // Refuse to overwrite a newer list saved by another session between read and write.
+      let update = supabase.from('shopping_lists')
+        .update({ items: merged as any, updated_at: new Date().toISOString() })
+        .eq('id', targetListId).eq('user_id', owner);
+      update = data.updated_at == null ? update.is('updated_at', null) : update.eq('updated_at', data.updated_at);
+      const { data: saved, error: saveError } = await update.select('id').single();
+      if (saveError || saved?.id !== targetListId) throw saveError || new Error('Could not confirm save');
+      if (activeUserRef.current !== owner) return false;
+      setShoppingList(merged);
+      setSyncError(null);
+      cacheRef.current = { items: merged, listId: targetListId, timestamp: Date.now() };
+      return true;
+    } catch (err) {
+      if (activeUserRef.current === owner) {
+        setSyncError('error');
+        toast({ title: 'Groceries not added', description: 'Refresh the shopping list and try again. Your existing list was not intentionally replaced.', variant: 'destructive' });
+      }
+      return false;
+    } finally {
+      isSavingRef.current = false;
+      if (activeUserRef.current === owner) setSaving(false);
+    }
+  }, [user, listId, toast]);
+
   // Toggle item checked status
   const toggleItem = useCallback((id: number) => {
     updateShoppingList(prev =>
@@ -469,6 +522,7 @@ export const useShoppingList = () => {
     saving,
     syncError,
     addItems,
+    appendItems,
     toggleItem,
     removeItem,
     clearCompleted,
