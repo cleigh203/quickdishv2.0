@@ -5,6 +5,8 @@ import { readFile, mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import { basename } from 'node:path';
 import { matchRoutes } from 'react-router-dom';
 import { nutritionSchema } from '../src/lib/nutritionSchema.ts';
 import { isProductBarcode } from '../src/lib/productBarcode.ts';
@@ -132,4 +134,15 @@ test('bulk generation validates before insertion and writes the normalized categ
   assert.match(source, /category: catalogCategory\(category\)/);
   assert.match(source, /nutrition: normalized\.nutrition/);
   assert.doesNotMatch(source, /fiber: 0|sugar: 0/);
+});
+
+test('private environment and signing material cannot be tracked in the release branch', () => {
+  const tracked = execFileSync('git', ['ls-files', '-z'], {encoding: 'utf8'}).split('\0').filter(Boolean);
+  const forbidden = tracked.filter(path => {
+    const name = basename(path);
+    return name === '.env' || (name.startsWith('.env.') && name !== '.env.example') || /\.(?:jks|keystore|pfx|p12)$/i.test(name) || name === 'key.properties';
+  });
+  assert.deepEqual(forbidden, [], 'Remove private environment/key files from Git tracking');
+  assert.ok(tracked.includes('package-lock.json'));
+  assert.ok(!tracked.includes('bun.lockb'), 'Use one audited npm lockfile');
 });
