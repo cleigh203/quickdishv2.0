@@ -139,7 +139,7 @@ if (import.meta.env.PROD && import.meta.env.VITE_SENTRY_DSN) {
 // Enable lightweight analytics in production (dynamic import to avoid bundler/type issues)
 if (import.meta.env.PROD) {
   import('@vercel/analytics').then(m => {
-    try { m.inject(); } catch {}
+    try { m.inject(); } catch { /* Analytics failure must not block rendering. */ }
   }).catch(() => {});
 }
 

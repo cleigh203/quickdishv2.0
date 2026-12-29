@@ -28,7 +28,7 @@ export async function generateRestaurantCopycats() {
  */
 export async function generateLeftoverRecipes() {
   const result = await generateRecipes({
-    category: 'Leftover Magic',
+    category: 'Quick and Easy',
     count: 3,
     options: {
       leftoverIngredient: 'chicken', // Specify what leftover to use
@@ -44,7 +44,7 @@ export async function generateLeftoverRecipes() {
  */
 export async function generateHealthyBowls() {
   const result = await generateRecipes({
-    category: 'Healthy Bowls',
+    category: 'Clean Eats',
     count: 4,
     options: {
       cuisine: 'Mediterranean',
@@ -78,7 +78,7 @@ export async function generateQuickRecipes() {
  */
 export async function generateOnePotRecipes() {
   const result = await generateRecipes({
-    category: 'One Pot Wonders',
+    category: 'One Pot Meals',
     count: 5,
     options: {
       dietary: 'none'
@@ -94,7 +94,7 @@ export async function generateOnePotRecipes() {
  */
 export async function generateHalloweenRecipes() {
   const result = await generateRecipes({
-    category: 'Halloween',
+    category: 'Seasonal Favorites',
     count: 8,
     options: {
       dietary: 'none'

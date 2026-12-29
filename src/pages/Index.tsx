@@ -36,7 +36,7 @@ const Index = () => {
     dietary: [] as string[] // ['vegan', 'gluten-free', 'dairy-free']
   });
 
-  const [userProfile, setUserProfile] = useState<any>(null);
+  const [userProfile, setUserProfile] = useState<{display_name: string | null; ownerId: string} | null>(null);
   const [greeting, setGreeting] = useState({ title: '', question: '' });
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
 
@@ -48,7 +48,7 @@ const Index = () => {
     let cancelled = false;
 
     const fetchProfile = async () => {
-      const { data } = await supabase.from('profiles').select('display_name, full_name').eq('id', userId).single();
+      const { data } = await supabase.from('profiles').select('display_name').eq('id', userId).single();
       if (!cancelled && data) setUserProfile({ ...data, ownerId: userId });
     };
 
@@ -67,7 +67,7 @@ const Index = () => {
   // Use display_name first (what's shown in profile), then fallback to full_name, then user_metadata, then 'Chef'
   const visibleProfile = userProfile?.ownerId === userId ? userProfile : null;
   const firstName = visibleProfile?.display_name?.split(' ')[0] || 
-                    visibleProfile?.full_name?.split(' ')[0] || 
+                    user?.user_metadata?.display_name?.split(' ')[0] ||
                     user?.user_metadata?.full_name?.split(' ')[0] || 
                     'Chef';
 

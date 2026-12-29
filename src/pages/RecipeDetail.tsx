@@ -6,7 +6,6 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
-import { recipeStorage } from "@/utils/recipeStorage";
 import { Recipe } from "@/types/recipe";
 import { getRecipeImage } from "@/utils/recipeImages";
 import { ingredientsToShoppingItems } from "@/utils/shoppingListUtils";
@@ -17,7 +16,6 @@ import { useVerifiedRecipes } from "@/hooks/useVerifiedRecipes";
 import { useShoppingList } from "@/hooks/useShoppingList";
 import { RecipeNotesDialog } from "@/components/RecipeNotesDialog";
 import { PremiumPaywallModal } from "@/components/PremiumPaywallModal";
-import { PremiumModal } from "@/components/PremiumModal";
 import { NutritionFactsModal } from "@/components/NutritionFactsModal";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAuthCheck } from "@/hooks/useAuthCheck";
@@ -147,14 +145,6 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
     if (isSaved(recipe.id)) {
       await unsaveRecipe(recipe.id);
     } else {
-      // Workaround: persist AI recipes locally so Favorites can resolve by ID immediately
-      try {
-        const existing = recipeStorage.getRecipes();
-        if (!existing.find(r => r.id === recipe.id)) {
-          // COMMENTED OUT: Only use database storage, not localStorage
-          // recipeStorage.setRecipes([recipe, ...existing]);
-        }
-      } catch {}
       // Ensure AI recipe exists in Supabase detail table for fallback
       try {
         if (recipe.isAiGenerated && user) {
@@ -279,7 +269,7 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
     if (!recipe) return;
     
     if (!requireAuth('export recipes')) return;
-    if (!requirePremium('export recipes as PDF')) return;
+    if (!requirePremium('pdf-export')) return;
     
     setIsGeneratingPDF(true);
     toast({
@@ -361,7 +351,7 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
           
           <div className="bg-gray-50 rounded-lg p-4 mb-6">
             <img 
-              src={recipe.image_url || getRecipeImage(recipe, import.meta.env.DEV)} 
+              src={recipe.imageUrl || getRecipeImage(recipe, import.meta.env.DEV)}
               alt={recipe.name}
               className="w-full h-40 object-cover rounded-lg mb-3"
               onError={(e) => {
@@ -429,12 +419,12 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
       {!recipe.isAiGenerated && (
         <div className="relative min-h-[400px] overflow-hidden">
           <img
-            key={recipe.image_url || recipe.imageUrl || recipe.image}
-            src={recipe.image_url || getRecipeImage(recipe, import.meta.env.DEV)}
+            key={recipe.imageUrl || recipe.image}
+            src={recipe.imageUrl || getRecipeImage(recipe, import.meta.env.DEV)}
             alt={recipe.name}
             className="w-full h-auto object-cover lg:max-h-[600px] lg:rounded-xl transition-opacity duration-300"
             loading="eager"
-            fetchpriority="high"
+            fetchPriority="high"
             decoding="sync"
             crossOrigin="anonymous"
             referrerPolicy="no-referrer"
@@ -839,7 +829,7 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
                   }
 
                   // Authenticated users: check premium status
-                  if (!requirePremium('chat with Chef Quinn')) {
+                  if (!requirePremium('chef-quinn')) {
                     setMenuOpen(false);
                     return;
                   }
@@ -890,7 +880,7 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
                 }
 
                                   // Authenticated users: check premium status
-                  if (!requirePremium('view nutritional facts')) {
+                  if (!requirePremium('nutrition')) {
                     setMenuOpen(false);
                     return;
                   }

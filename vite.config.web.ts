@@ -11,7 +11,7 @@ const capacitorStubPlugin = () => ({
     if (id.includes('@capacitor/core')) {
       return `\0capacitor-core-stub`;
     }
-    if (id.startsWith('@capacitor/') || id.startsWith('@capacitor-community/') || id.startsWith('@capgo/')) {
+    if (id.startsWith('@capacitor/') || id.startsWith('@capacitor-community/') || id.startsWith('@capgo/') || id.startsWith('@capacitor-mlkit/')) {
       return `\0capacitor-plugin-stub`;
     }
     return null;

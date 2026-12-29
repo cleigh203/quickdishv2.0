@@ -1,4 +1,4 @@
-import { Recipe } from "@/types/recipe";
+import type { Recipe } from "@/types/recipe";
 
 // Import AI-generated images
 const porkChopsApplesImg = "https://i.imgur.com/mbuGyaR.png";
@@ -379,8 +379,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 120,
     tags: ["dessert", "french", "baked", "elegant", "vegetarian", "glutenfree"],
     ingredients: [
-      { amount: "1.75", unit: "cups", item: "powdered sugar" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1.75", unit: "cups", item: "powdered sugar" },
       { amount: "1", unit: "cup", item: "almond flour" },
       { amount: "3", unit: "", item: "egg whites" },
       { amount: "1/4", unit: "cup", item: "granulated sugar" },
@@ -413,8 +412,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 165,
     tags: ["dessert", "french", "elegant", "custard", "vegetarian", "glutenfree"],
     ingredients: [
-      { amount: "2", unit: "cups", item: "heavy cream" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "cups", item: "heavy cream" },
       { amount: "1", unit: "", item: "vanilla bean" },
       { amount: "5", unit: "", item: "egg yolks" },
       { amount: "1/2", unit: "cup", item: "sugar" },
@@ -443,8 +441,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 80,
     tags: ["dessert", "baked", "american", "fruit", "vegetarian"],
     ingredients: [
-      { amount: "2", unit: "", item: "pie crusts" ,
-    nutrition: { calories: 150, protein: 5, carbs: 10, fat: 5, fiber: 1, sugar: 3, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "", item: "pie crusts" },
       { amount: "6", unit: "cups", item: "sliced apples" },
       { amount: "3/4", unit: "cup", item: "sugar" },
       { amount: "2", unit: "tbsp", item: "flour" },
@@ -476,8 +473,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 27,
     tags: ["dessert", "chocolate", "elegant", "vegetarian"],
     ingredients: [
-      { amount: "6", unit: "oz", item: "dark chocolate" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "6", unit: "oz", item: "dark chocolate" },
       { amount: "1/2", unit: "cup", item: "butter" },
       { amount: "2", unit: "", item: "eggs" },
       { amount: "2", unit: "", item: "egg yolks" },
@@ -508,8 +504,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 120,
     tags: ["dessert", "meringue", "fruit", "elegant", "vegetarian", "glutenfree"],
     ingredients: [
-      { amount: "4", unit: "", item: "egg whites" ,
-    nutrition: { calories: 150, protein: 5, carbs: 9, fat: 7, fiber: 1, sugar: 3, servingSize: "1 serving (serves 4)" }},
+      { amount: "4", unit: "", item: "egg whites" },
       { amount: "1", unit: "cup", item: "sugar" },
       { amount: "1", unit: "tsp", item: "cornstarch" },
       { amount: "1", unit: "tsp", item: "white vinegar" },
@@ -540,8 +535,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 75,
     tags: ["dessert", "nuts", "honey", "baked", "vegetarian", "glutenfree"],
     ingredients: [
-      { amount: "16", unit: "oz", item: "phyllo dough" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "16", unit: "oz", item: "phyllo dough" },
       { amount: "1", unit: "cup", item: "butter, melted" },
       { amount: "3", unit: "cups", item: "chopped walnuts" },
       { amount: "1", unit: "tsp", item: "cinnamon" },
@@ -572,8 +566,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 35,
     tags: ["dessert", "fried", "cinnamon", "spanish", "vegetarian"],
     ingredients: [
-      { amount: "1", unit: "cup", item: "water" ,
-    nutrition: { calories: 150, protein: 5, carbs: 9, fat: 6, fiber: 1, sugar: 3, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "cup", item: "water" },
       { amount: "2", unit: "tbsp", item: "sugar" },
       { amount: "1/2", unit: "tsp", item: "salt" },
       { amount: "2", unit: "tbsp", item: "vegetable oil" },
@@ -605,8 +598,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 250,
     tags: ["dessert", "italian", "no-bake", "elegant", "vegetarian", "glutenfree"],
     ingredients: [
-      { amount: "2", unit: "cups", item: "heavy cream" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "cups", item: "heavy cream" },
       { amount: "1/4", unit: "cup", item: "sugar" },
       { amount: "1", unit: "tsp", item: "vanilla extract" },
       { amount: "2.5", unit: "tsp", item: "gelatin powder" },
@@ -635,8 +627,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 35,
     tags: ["dessert", "italian", "fried", "ricotta", "vegetarian", "glutenfree"],
     ingredients: [
-      { amount: "12", unit: "", item: "cannoli shells" ,
-    nutrition: { calories: 150, protein: 5, carbs: 10, fat: 5, fiber: 1, sugar: 3, servingSize: "1 serving (serves 4)" }},
+      { amount: "12", unit: "", item: "cannoli shells" },
       { amount: "2", unit: "cups", item: "ricotta cheese" },
       { amount: "1", unit: "cup", item: "powdered sugar" },
       { amount: "1", unit: "tsp", item: "vanilla extract" },
@@ -665,8 +656,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 60,
     tags: ["dessert", "comfort", "baked", "warm", "vegetarian"],
     ingredients: [
-      { amount: "8", unit: "cups", item: "cubed bread" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "8", unit: "cups", item: "cubed bread" },
       { amount: "4", unit: "cups", item: "milk" },
       { amount: "4", unit: "", item: "eggs" },
       { amount: "1", unit: "cup", item: "sugar" },
@@ -696,8 +686,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 135,
     tags: ["dessert", "custard", "caramel", "baked", "vegetarian", "glutenfree"],
     ingredients: [
-      { amount: "1", unit: "cup", item: "sugar (for caramel)" ,
-    nutrition: { calories: 150, protein: 7, carbs: 14, fat: 5, fiber: 1, sugar: 4, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "cup", item: "sugar (for caramel)" },
       { amount: "5", unit: "", item: "eggs" },
       { amount: "1", unit: "can", item: "sweetened condensed milk" },
       { amount: "1", unit: "can", item: "evaporated milk" },
@@ -726,8 +715,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 75,
     tags: ["dessert", "french", "pastry", "chocolate", "vegetarian"],
     ingredients: [
-      { amount: "1", unit: "cup", item: "water" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "cup", item: "water" },
       { amount: "1/2", unit: "cup", item: "butter" },
       { amount: "1", unit: "cup", item: "flour" },
       { amount: "4", unit: "", item: "eggs" },
@@ -758,8 +746,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 80,
     tags: ["dessert", "cake", "moist", "latin", "vegetarian"],
     ingredients: [
-      { amount: "1", unit: "cup", item: "flour" ,
-    nutrition: { calories: 163, protein: 6, carbs: 10, fat: 9, fiber: 1, sugar: 3, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "cup", item: "flour" },
       { amount: "1.5", unit: "tsp", item: "baking powder" },
       { amount: "5", unit: "", item: "eggs" },
       { amount: "1", unit: "cup", item: "sugar" },
@@ -791,8 +778,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 150,
     tags: ["dessert", "breakfast", "baked", "cinnamon", "vegetarian"],
     ingredients: [
-      { amount: "3.5", unit: "cups", item: "flour" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "3.5", unit: "cups", item: "flour" },
       { amount: "1/4", unit: "cup", item: "sugar" },
       { amount: "1", unit: "packet", item: "instant yeast" },
       { amount: "1", unit: "cup", item: "warm milk" },
@@ -825,8 +811,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 27,
     tags: ["dessert", "cookies", "chocolate"],
     ingredients: [
-      { amount: "2.25", unit: "cups", item: "flour" ,
-    nutrition: { calories: 180, protein: 7, carbs: 12, fat: 10, fiber: 1, sugar: 4, servingSize: "1 serving (serves 4)" }},
+      { amount: "2.25", unit: "cups", item: "flour" },
       { amount: "1", unit: "tsp", item: "baking soda" },
       { amount: "1", unit: "cup", item: "butter, softened" },
       { amount: "3/4", unit: "cup", item: "sugar" },
@@ -858,8 +843,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 55,
     tags: ["dessert", "cake", "spiced", "baked"],
     ingredients: [
-      { amount: "2", unit: "cups", item: "flour" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "cups", item: "flour" },
       { amount: "2", unit: "tsp", item: "baking soda" },
       { amount: "2", unit: "tsp", item: "cinnamon" },
       { amount: "1/2", unit: "tsp", item: "salt" },
@@ -891,8 +875,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 20,
     tags: ["dessert", "chocolate", "no-bake", "elegant", "glutenfree"],
     ingredients: [
-      { amount: "8", unit: "oz", item: "dark chocolate" ,
-    nutrition: { calories: 193, protein: 8, carbs: 10, fat: 12, fiber: 1, sugar: 3, servingSize: "1 serving (serves 4)" }},
+      { amount: "8", unit: "oz", item: "dark chocolate" },
       { amount: "3", unit: "tbsp", item: "butter" },
       { amount: "3", unit: "", item: "egg yolks" },
       { amount: "1/4", unit: "cup", item: "sugar" },
@@ -921,8 +904,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 75,
     tags: ["dessert", "french", "pastry", "chocolate"],
     ingredients: [
-      { amount: "1", unit: "cup", item: "water" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "cup", item: "water" },
       { amount: "1/2", unit: "cup", item: "butter" },
       { amount: "1", unit: "cup", item: "flour" },
       { amount: "4", unit: "", item: "eggs" },
@@ -952,8 +934,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 50,
     tags: ["dessert", "cake", "american", "baked"],
     ingredients: [
-      { amount: "2.5", unit: "cups", item: "flour" ,
-    nutrition: { calories: 150, protein: 6, carbs: 7, fat: 9, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2.5", unit: "cups", item: "flour" },
       { amount: "1.5", unit: "cups", item: "sugar" },
       { amount: "1", unit: "tsp", item: "baking soda" },
       { amount: "1", unit: "cup", item: "buttermilk" },
@@ -985,8 +966,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 135,
     tags: ["dessert", "citrus", "pie", "glutenfree"],
     ingredients: [
-      { amount: "1.5", unit: "cups", item: "graham cracker crumbs" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1.5", unit: "cups", item: "graham cracker crumbs" },
       { amount: "1/3", unit: "cup", item: "butter, melted" },
       { amount: "2", unit: "cans", item: "sweetened condensed milk" },
       { amount: "4", unit: "", item: "egg yolks" },
@@ -1015,8 +995,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 15,
     tags: ["dessert", "fruit", "warm", "glutenfree"],
     ingredients: [
-      { amount: "1/4", unit: "cup", item: "butter" ,
-    nutrition: { calories: 150, protein: 5, carbs: 8, fat: 8, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1/4", unit: "cup", item: "butter" },
       { amount: "1/2", unit: "cup", item: "brown sugar" },
       { amount: "1/4", unit: "tsp", item: "cinnamon" },
       { amount: "4", unit: "", item: "bananas, sliced" },
@@ -1045,8 +1024,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 55,
     tags: ["dessert", "citrus", "baked", "bars"],
     ingredients: [
-      { amount: "1", unit: "cup", item: "butter, softened" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "cup", item: "butter, softened" },
       { amount: "2", unit: "cups", item: "flour" },
       { amount: "1/2", unit: "cup", item: "powdered sugar" },
       { amount: "4", unit: "", item: "eggs" },
@@ -1161,8 +1139,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 35,
     tags: ["copycat", "mexican", "fast-food"],
     ingredients: [
-      { amount: "1", unit: "lb", item: "ground beef" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "lb", item: "ground beef" },
       { amount: "1", unit: "packet", item: "taco seasoning" },
       { amount: "4", unit: "large", item: "flour tortillas" },
       { amount: "4", unit: "", item: "tostada shells" },
@@ -1196,8 +1173,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 35,
     tags: ["copycat", "appetizer", "vegetarian"],
     ingredients: [
-      { amount: "3", unit: "", item: "ripe avocados" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "3", unit: "", item: "ripe avocados" },
       { amount: "1/2", unit: "cup", item: "sun-dried tomatoes, chopped" },
       { amount: "1/4", unit: "cup", item: "red onion, diced" },
       { amount: "1/4", unit: "cup", item: "cilantro, chopped" },
@@ -1230,8 +1206,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 45,
     tags: ["copycat", "appetizer", "fried"],
     ingredients: [
-      { amount: "1", unit: "large", item: "sweet onion" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 7, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "large", item: "sweet onion" },
       { amount: "2", unit: "cups", item: "flour" },
       { amount: "1", unit: "tbsp", item: "paprika" },
       { amount: "1", unit: "tbsp", item: "cayenne pepper" },
@@ -1267,8 +1242,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 40,
     tags: ["copycat", "soup", "vegetarian", "comfort"],
     ingredients: [
-      { amount: "1", unit: "lb", item: "broccoli florets" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "lb", item: "broccoli florets" },
       { amount: "1/2", unit: "cup", item: "butter" },
       { amount: "1", unit: "medium", item: "onion, diced" },
       { amount: "1/4", unit: "cup", item: "flour" },
@@ -1301,8 +1275,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 30,
     tags: ["copycat", "asian", "healthy", "appetizer"],
     ingredients: [
-      { amount: "1", unit: "lb", item: "ground chicken" ,
-    nutrition: { calories: 150, protein: 10, carbs: 6, fat: 6, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "lb", item: "ground chicken" },
       { amount: "1", unit: "can", item: "water chestnuts, diced" },
       { amount: "3", unit: "tbsp", item: "soy sauce" },
       { amount: "2", unit: "tbsp", item: "hoisin sauce" },
@@ -1337,8 +1310,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 25,
     tags: ["copycat", "bread", "side", "vegetarian", "glutenfree"],
     ingredients: [
-      { amount: "2", unit: "cups", item: "Bisquick mix" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "cups", item: "Bisquick mix" },
       { amount: "1", unit: "cup", item: "shredded cheddar" },
       { amount: "2/3", unit: "cup", item: "milk" },
       { amount: "1/2", unit: "cup", item: "melted butter" },
@@ -1369,8 +1341,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 105,
     tags: ["copycat", "bread", "side"],
     ingredients: [
-      { amount: "1", unit: "cup", item: "warm milk" ,
-    nutrition: { calories: 150, protein: 5, carbs: 8, fat: 6, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "cup", item: "warm milk" },
       { amount: "2", unit: "tbsp", item: "active dry yeast" },
       { amount: "1/3", unit: "cup", item: "sugar" },
       { amount: "1", unit: "", item: "egg" },
@@ -1406,8 +1377,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 15,
     tags: ["copycat", "mexican", "vegan", "side", "glutenfree"],
     ingredients: [
-      { amount: "3", unit: "cups", item: "frozen corn, thawed" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "3", unit: "cups", item: "frozen corn, thawed" },
       { amount: "1/2", unit: "cup", item: "red onion, finely diced" },
       { amount: "1", unit: "", item: "jalape?o, seeded and minced" },
       { amount: "1/4", unit: "cup", item: "cilantro, chopped" },
@@ -1435,8 +1405,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 40,
     tags: ["copycat", "protein", "keto", "glutenfree"],
     ingredients: [
-      { amount: "8", unit: "", item: "eggs" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "8", unit: "", item: "eggs" },
       { amount: "1", unit: "cup", item: "cottage cheese" },
       { amount: "1", unit: "cup", item: "shredded cheese" },
       { amount: "1/2", unit: "cup", item: "cooked bacon, crumbled" },
@@ -1467,8 +1436,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 60,
     tags: ["copycat", "side", "comfort", "vegetarian", "glutenfree"],
     ingredients: [
-      { amount: "2", unit: "lbs", item: "frozen shredded hashbrowns, thawed" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "lbs", item: "frozen shredded hashbrowns, thawed" },
       { amount: "1", unit: "can", item: "cream of chicken soup" },
       { amount: "2", unit: "cups", item: "sour cream" },
       { amount: "2", unit: "cups", item: "shredded cheddar" },
@@ -1499,8 +1467,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 35,
     tags: ["copycat", "fast-food", "glutenfree"],
     ingredients: [
-      { amount: "1", unit: "cup", item: "pancake mix" ,
-    nutrition: { calories: 180, protein: 11, carbs: 7, fat: 8, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "cup", item: "pancake mix" },
       { amount: "3/4", unit: "cup", item: "water" },
       { amount: "1/4", unit: "cup", item: "maple syrup" },
       { amount: "4", unit: "", item: "sausage patties" },
@@ -1529,8 +1496,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 45,
     tags: ["copycat", "italian", "comfort"],
     ingredients: [
-      { amount: "1", unit: "lb", item: "ground beef" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "lb", item: "ground beef" },
       { amount: "1/2", unit: "cup", item: "breadcrumbs" },
       { amount: "1", unit: "", item: "egg" },
       { amount: "1/4", unit: "cup", item: "parmesan" },
@@ -1562,8 +1528,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 40,
     tags: ["copycat", "fast-food", "side", "glutenfree"],
     ingredients: [
-      { amount: "2", unit: "lbs", item: "frozen french fries" ,
-    nutrition: { calories: 188, protein: 13, carbs: 10, fat: 7, fiber: 1, sugar: 3, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "lbs", item: "frozen french fries" },
       { amount: "1", unit: "large", item: "onion, sliced" },
       { amount: "8", unit: "slices", item: "American cheese" },
       { amount: "1/2", unit: "cup", item: "mayo" },
@@ -1595,8 +1560,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 35,
     tags: ["copycat", "fast-food"],
     ingredients: [
-      { amount: "4", unit: "", item: "chicken breasts" ,
-    nutrition: { calories: 150, protein: 11, carbs: 8, fat: 5, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "4", unit: "", item: "chicken breasts" },
       { amount: "1", unit: "cup", item: "pickle juice" },
       { amount: "1", unit: "cup", item: "flour" },
       { amount: "2", unit: "tbsp", item: "powdered sugar" },
@@ -1631,8 +1595,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 5,
     tags: ["copycat", "restaurant", "viral", "mcdonalds", "sauce", "glutenfree"],
     ingredients: [
-      { amount: "1", unit: "cup", item: "mayonnaise" ,
-    nutrition: { calories: 206, protein: 12, carbs: 13, fat: 9, fiber: 1, sugar: 4, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "cup", item: "mayonnaise" },
       { amount: "2", unit: "tbsp", item: "French dressing" },
       { amount: "4", unit: "tsp", item: "sweet pickle relish" },
       { amount: "1", unit: "tbsp", item: "finely minced white onion" },
@@ -2848,8 +2811,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 20,
     tags: ["quick", "asian", "protein"],
     ingredients: [
-      { amount: "1", unit: "lb", item: "flank steak, sliced thin" ,
-    nutrition: { calories: 150, protein: 10, carbs: 6, fat: 4, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "lb", item: "flank steak, sliced thin" },
       { amount: "4", unit: "cups", item: "broccoli florets" },
       { amount: "1/4", unit: "cup", item: "soy sauce" },
       { amount: "2", unit: "tbsp", item: "oyster sauce" },
@@ -3349,8 +3311,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 15,
     tags: ["leftover", "asian", "quick"],
     ingredients: [
-      { amount: "4", unit: "cups", item: "cold leftover rice" ,
-    nutrition: { calories: 150, protein: 5, carbs: 7, fat: 5, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "4", unit: "cups", item: "cold leftover rice" },
       { amount: "3", unit: "", item: "eggs" },
       { amount: "1", unit: "cup", item: "frozen peas and carrots" },
       { amount: "3", unit: "tbsp", item: "soy sauce" },
@@ -3383,8 +3344,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 20,
     tags: ["leftover", "italian", "pasta", "kid-friendly"],
     ingredients: [
-      { amount: "1", unit: "lb", item: "leftover cooked pasta" ,
-    nutrition: { calories: 252, protein: 6, carbs: 13, fat: 12, fiber: 1, sugar: 4, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "lb", item: "leftover cooked pasta" },
       { amount: "6", unit: "slices", item: "bacon" },
       { amount: "3", unit: "", item: "eggs" },
       { amount: "1", unit: "cup", item: "parmesan cheese" },
@@ -3414,8 +3374,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 30,
     tags: ["leftover", "side", "fried", "kid-friendly"],
     ingredients: [
-      { amount: "3", unit: "cups", item: "leftover mashed potatoes" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "3", unit: "cups", item: "leftover mashed potatoes" },
       { amount: "1", unit: "cup", item: "shredded cheddar" },
       { amount: "1/4", unit: "cup", item: "chives, chopped" },
       { amount: "1", unit: "", item: "egg" },
@@ -3485,8 +3444,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 25,
     tags: ["leftover", "sandwich", "comfort"],
     ingredients: [
-      { amount: "2", unit: "cups", item: "leftover roast beef, sliced" ,
-    nutrition: { calories: 150, protein: 10, carbs: 6, fat: 4, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "cups", item: "leftover roast beef, sliced" },
       { amount: "1", unit: "large", item: "onion, caramelized" },
       { amount: "6", unit: "", item: "slider buns or rolls" },
       { amount: "6", unit: "slices", item: "provolone cheese" },
@@ -3515,8 +3473,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 30,
     tags: ["leftover", "breakfast", "brunch", "glutenfree", "kid-friendly"],
     ingredients: [
-      { amount: "2", unit: "cups", item: "leftover ham, diced" ,
-    nutrition: { calories: 150, protein: 12, carbs: 7, fat: 6, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "cups", item: "leftover ham, diced" },
       { amount: "3", unit: "cups", item: "potatoes, diced" },
       { amount: "1", unit: "", item: "bell pepper, diced" },
       { amount: "1", unit: "", item: "onion, diced" },
@@ -3546,8 +3503,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 20,
     tags: ["leftover", "fusion", "quick", "kid-friendly"],
     ingredients: [
-      { amount: "1", unit: "cup", item: "leftover steak, sliced" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "cup", item: "leftover steak, sliced" },
       { amount: "1", unit: "cup", item: "caramelized onions" },
       { amount: "1", unit: "cup", item: "shredded cheese" },
       { amount: "4", unit: "", item: "flour tortillas" },
@@ -3574,8 +3530,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 20,
     tags: ["leftover", "party", "quick"],
     ingredients: [
-      { amount: "4", unit: "", item: "leftover burger patties, halved" ,
-    nutrition: { calories: 150, protein: 6, carbs: 7, fat: 5, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "4", unit: "", item: "leftover burger patties, halved" },
       { amount: "8", unit: "", item: "Hawaiian rolls" },
       { amount: "8", unit: "slices", item: "cheddar cheese" },
       { amount: "1/2", unit: "cup", item: "mayo" },
@@ -3605,8 +3560,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 20,
     tags: ["leftover", "party", "appetizer"],
     ingredients: [
-      { amount: "2", unit: "cups", item: "leftover pulled pork" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "cups", item: "leftover pulled pork" },
       { amount: "1", unit: "bag", item: "tortilla chips" },
       { amount: "2", unit: "cups", item: "shredded cheese" },
       { amount: "1", unit: "cup", item: "black beans" },
@@ -3637,8 +3591,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 30,
     tags: ["leftover", "comfort", "pasta"],
     ingredients: [
-      { amount: "1", unit: "lb", item: "macaroni" ,
-    nutrition: { calories: 185, protein: 12, carbs: 7, fat: 8, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "lb", item: "macaroni" },
       { amount: "2", unit: "cups", item: "leftover brisket, chopped" },
       { amount: "3", unit: "cups", item: "shredded cheddar" },
       { amount: "2", unit: "cups", item: "milk" },
@@ -3670,8 +3623,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 15,
     tags: ["leftover", "breakfast", "quick"],
     ingredients: [
-      { amount: "8", unit: "", item: "leftover cooked sausage links" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "8", unit: "", item: "leftover cooked sausage links" },
       { amount: "6", unit: "", item: "eggs, scrambled" },
       { amount: "1", unit: "cup", item: "shredded cheese" },
       { amount: "1/2", unit: "cup", item: "salsa" },
@@ -3700,8 +3652,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 10,
     tags: ["leftover", "salad", "seafood", "kid-friendly"],
     ingredients: [
-      { amount: "2", unit: "", item: "leftover salmon fillets, flaked" ,
-    nutrition: { calories: 150, protein: 5, carbs: 5, fat: 4, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "", item: "leftover salmon fillets, flaked" },
       { amount: "1", unit: "head", item: "romaine lettuce, chopped" },
       { amount: "1/2", unit: "cup", item: "Caesar dressing" },
       { amount: "1/2", unit: "cup", item: "parmesan, shaved" },
@@ -3730,8 +3681,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 40,
     tags: ["leftover", "mexican", "dinner", "comfort-food", "kid-friendly"],
     ingredients: [
-      { amount: "3", unit: "cups", item: "leftover rotisserie chicken, shredded" ,
-    nutrition: { calories: 150, protein: 5, carbs: 5, fat: 4, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "3", unit: "cups", item: "leftover rotisserie chicken, shredded" },
       { amount: "12", unit: "", item: "flour tortillas" },
       { amount: "2", unit: "cups", item: "red enchilada sauce" },
       { amount: "2", unit: "cups", item: "shredded Mexican cheese blend" },
@@ -3765,8 +3715,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 25,
     tags: ["leftover", "breakfast", "side-dish", "kid-friendly"],
     ingredients: [
-      { amount: "3", unit: "cups", item: "leftover mashed potatoes" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "3", unit: "cups", item: "leftover mashed potatoes" },
       { amount: "2", unit: "", item: "eggs, beaten" },
       { amount: "1/2", unit: "cup", item: "flour" },
       { amount: "1/4", unit: "cup", item: "green onions, chopped" },
@@ -3837,8 +3786,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 45,
     tags: ["leftover", "comfort-food", "dinner", "kid-friendly"],
     ingredients: [
-      { amount: "4", unit: "cups", item: "leftover chicken noodle soup" ,
-    nutrition: { calories: 150, protein: 10, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "4", unit: "cups", item: "leftover chicken noodle soup" },
       { amount: "2", unit: "cups", item: "cooked egg noodles" },
       { amount: "1", unit: "cup", item: "shredded chicken" },
       { amount: "1", unit: "cup", item: "frozen mixed vegetables" },
@@ -3870,8 +3818,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 25,
     tags: ["leftover", "fusion", "dinner", "kid-friendly", "glutenfree"],
     ingredients: [
-      { amount: "1", unit: "", item: "pizza dough or pre-made crust" ,
-    nutrition: { calories: 150, protein: 11, carbs: 10, fat: 8, fiber: 1, sugar: 3, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "", item: "pizza dough or pre-made crust" },
       { amount: "2", unit: "cups", item: "leftover taco meat" },
       { amount: "1", unit: "cup", item: "refried beans" },
       { amount: "2", unit: "cups", item: "shredded Mexican cheese" },
@@ -3903,8 +3850,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 30,
     tags: ["One Pot Wonders", "soup", "asian", "healthy"],
     ingredients: [
-      { amount: "2", unit: "cups", item: "leftover rotisserie chicken, shredded" ,
-    nutrition: { calories: 150, protein: 10, carbs: 6, fat: 4, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "cups", item: "leftover rotisserie chicken, shredded" },
       { amount: "8", unit: "cups", item: "chicken broth" },
       { amount: "8", unit: "oz", item: "rice noodles" },
       { amount: "2", unit: "", item: "star anise" },
@@ -3937,8 +3883,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 20,
     tags: ["leftover", "sandwich", "lunch", "kid-friendly"],
     ingredients: [
-      { amount: "6", unit: "slices", item: "leftover meatloaf" ,
-    nutrition: { calories: 203, protein: 16, carbs: 15, fat: 4, fiber: 2, sugar: 5, servingSize: "1 serving (serves 4)" }},
+      { amount: "6", unit: "slices", item: "leftover meatloaf" },
       { amount: "12", unit: "", item: "slider buns" },
       { amount: "6", unit: "slices", item: "cheddar cheese" },
       { amount: "1", unit: "large", item: "onion, sliced" },
@@ -3969,8 +3914,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 30,
     tags: ["leftover", "comfort-food", "appetizer", "glutenfree", "kid-friendly"],
     ingredients: [
-      { amount: "1", unit: "lb", item: "frozen french fries" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "lb", item: "frozen french fries" },
       { amount: "3", unit: "cups", item: "leftover chili" },
       { amount: "1", unit: "cup", item: "cheddar cheese sauce" },
       { amount: "1/2", unit: "cup", item: "sour cream" },
@@ -4000,8 +3944,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 35,
     tags: ["leftover", "fusion", "appetizer", "kid-friendly"],
     ingredients: [
-      { amount: "2", unit: "cups", item: "leftover pulled pork" ,
-    nutrition: { calories: 150, protein: 6, carbs: 7, fat: 7, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "cups", item: "leftover pulled pork" },
       { amount: "1", unit: "cup", item: "coleslaw" },
       { amount: "12", unit: "", item: "egg roll wrappers" },
       { amount: "1/4", unit: "cup", item: "BBQ sauce" },
@@ -4033,8 +3976,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 30,
     tags: ["leftover", "comfort-food", "canadian", "glutenfree", "kid-friendly"],
     ingredients: [
-      { amount: "1", unit: "lb", item: "frozen french fries" ,
-    nutrition: { calories: 256, protein: 19, carbs: 11, fat: 11, fiber: 1, sugar: 3, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "lb", item: "frozen french fries" },
       { amount: "2", unit: "cups", item: "leftover roast beef, shredded" },
       { amount: "2", unit: "cups", item: "beef gravy" },
       { amount: "2", unit: "cups", item: "cheese curds" },
@@ -4064,8 +4006,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 50,
     tags: ["leftover", "pasta", "italian", "comfort-food"],
     ingredients: [
-      { amount: "2", unit: "cups", item: "leftover chicken alfredo" ,
-    nutrition: { calories: 150, protein: 10, carbs: 6, fat: 4, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "cups", item: "leftover chicken alfredo" },
       { amount: "24", unit: "", item: "jumbo pasta shells" },
       { amount: "2", unit: "cups", item: "ricotta cheese" },
       { amount: "1", unit: "cup", item: "mozzarella cheese, shredded" },
@@ -4098,8 +4039,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 35,
     tags: ["leftover", "comfort-food", "bbq", "glutenfree"],
     ingredients: [
-      { amount: "1", unit: "lb", item: "elbow macaroni" ,
-    nutrition: { calories: 193, protein: 13, carbs: 13, fat: 6, fiber: 1, sugar: 4, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "lb", item: "elbow macaroni" },
       { amount: "2", unit: "cups", item: "leftover rib meat, shredded" },
       { amount: "4", unit: "cups", item: "shredded cheddar cheese" },
       { amount: "2", unit: "cups", item: "heavy cream" },
@@ -4132,8 +4072,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 35,
     tags: ["leftover", "soup", "comfort-food", "kid-friendly"],
     ingredients: [
-      { amount: "2", unit: "cups", item: "leftover breaded chicken, cubed" ,
-    nutrition: { calories: 150, protein: 10, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "cups", item: "leftover breaded chicken, cubed" },
       { amount: "4", unit: "cups", item: "chicken broth" },
       { amount: "28", unit: "oz", item: "crushed tomatoes" },
       { amount: "1", unit: "cup", item: "heavy cream" },
@@ -4166,8 +4105,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 30,
     tags: ["leftover", "breakfast", "mexican", "glutenfree", "kid-friendly"],
     ingredients: [
-      { amount: "2", unit: "cups", item: "leftover fajita meat (chicken or steak)" ,
-    nutrition: { calories: 150, protein: 13, carbs: 10, fat: 7, fiber: 1, sugar: 3, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "cups", item: "leftover fajita meat (chicken or steak)" },
       { amount: "1", unit: "cup", item: "leftover peppers and onions" },
       { amount: "3", unit: "cups", item: "breakfast potatoes, diced" },
       { amount: "4", unit: "", item: "eggs" },
@@ -4199,8 +4137,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 40,
     tags: ["leftover", "comfort-food", "italian", "kid-friendly"],
     ingredients: [
-      { amount: "20", unit: "", item: "leftover meatballs" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "20", unit: "", item: "leftover meatballs" },
       { amount: "4", unit: "cups", item: "marinara sauce" },
       { amount: "1", unit: "loaf", item: "French bread, cubed" },
       { amount: "2", unit: "cups", item: "mozzarella cheese, shredded" },
@@ -4233,8 +4170,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 45,
     tags: ["leftover", "fusion", "indian", "comfort-food"],
     ingredients: [
-      { amount: "3", unit: "cups", item: "leftover chicken tikka masala" ,
-    nutrition: { calories: 150, protein: 10, carbs: 6, fat: 4, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "3", unit: "cups", item: "leftover chicken tikka masala" },
       { amount: "1", unit: "cup", item: "frozen peas" },
       { amount: "1", unit: "cup", item: "diced potatoes, cooked" },
       { amount: "1", unit: "sheet", item: "puff pastry, thawed" },
@@ -5683,8 +5619,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 25,
     tags: ["breakfast", "quick-breakfast", "kid-friendly", "vegetarian"],
     ingredients: [
-      { amount: "2", unit: "cups", item: "all-purpose flour" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "cups", item: "all-purpose flour" },
       { amount: "2", unit: "tbsp", item: "sugar" },
       { amount: "2", unit: "tsp", item: "baking powder" },
       { amount: "1", unit: "tsp", item: "baking soda" },
@@ -5834,8 +5769,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 10,
     tags: ["breakfast", "quick-breakfast", "protein", "vegetarian", "glutenfree"],
     ingredients: [
-      { amount: "3", unit: "", item: "eggs" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "3", unit: "", item: "eggs" },
       { amount: "2", unit: "tbsp", item: "milk" },
       { amount: "1", unit: "tbsp", item: "butter" },
       { amount: "1/4", unit: "cup", item: "shredded cheese" },
@@ -5934,6 +5868,8 @@ export const allRecipes: Recipe[] = [
   },
   {
     id: "breakfast-avocado-toast-classic",
+    name: "Avocado Toast",
+    description: "Creamy avocado on crispy toast with perfect toppings. Modern breakfast staple.",
     cookTime: "5 mins",
     prepTime: "5 mins",
     difficulty: "medium",
@@ -6172,8 +6108,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 25,
     tags: ["breakfast", "protein", "fitness"],
     ingredients: [
-      { amount: "1", unit: "cup", item: "rolled oats" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "cup", item: "rolled oats" },
       { amount: "1", unit: "cup", item: "Greek yogurt" },
       { amount: "2", unit: "", item: "eggs" },
       { amount: "1", unit: "scoop", item: "protein powder" },
@@ -6368,8 +6303,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 30,
     tags: ["breakfast", "baked", "kid-friendly", "portable", "vegetarian"],
     ingredients: [
-      { amount: "2", unit: "cups", item: "all-purpose flour" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "cups", item: "all-purpose flour" },
       { amount: "3/4", unit: "cup", item: "sugar" },
       { amount: "2", unit: "tsp", item: "baking powder" },
       { amount: "1/2", unit: "tsp", item: "salt" },
@@ -6402,8 +6336,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 40,
     tags: ["high-protein", "family-friendly", "easy-dinner", "meal-prep", "one-pan", "glutenfree"],
     ingredients: [
-      { amount: "4", unit: "", item: "boneless chicken breasts" ,
-    nutrition: { calories: 198, protein: 14, carbs: 10, fat: 7, fiber: 1, sugar: 3, servingSize: "1 serving (serves 4)" }},
+      { amount: "4", unit: "", item: "boneless chicken breasts" },
       { amount: "2", unit: "cups", item: "broccoli florets" },
       { amount: "2", unit: "", item: "bell peppers, chopped" },
       { amount: "2", unit: "cups", item: "baby carrots" },
@@ -6482,8 +6415,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 25,
     tags: ["high-protein", "family-friendly", "easy-dinner", "glutenfree"],
     ingredients: [
-      { amount: "4", unit: "", item: "boneless chicken breasts" ,
-    nutrition: { calories: 150, protein: 10, carbs: 6, fat: 4, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "4", unit: "", item: "boneless chicken breasts" },
       { amount: "2", unit: "tbsp", item: "olive oil" },
       { amount: "1", unit: "tsp", item: "Italian seasoning" },
       { amount: "1", unit: "tsp", item: "salt" },
@@ -6561,8 +6493,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 25,
     tags: ["high-protein", "family-friendly", "easy-dinner", "low-carb", "bowls", "glutenfree"],
     ingredients: [
-      { amount: "1.5", unit: "lbs", item: "ground beef (90% lean)" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1.5", unit: "lbs", item: "ground beef (90% lean)" },
       { amount: "1", unit: "tsp", item: "garlic powder" },
       { amount: "1", unit: "tsp", item: "onion powder" },
       { amount: "1", unit: "tsp", item: "salt" },
@@ -6597,8 +6528,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 35,
     tags: ["high-protein", "family-friendly", "easy-dinner", "one-pan", "glutenfree"],
     ingredients: [
-      { amount: "1.5", unit: "lbs", item: "ground beef" ,
-    nutrition: { calories: 168, protein: 12, carbs: 7, fat: 6, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1.5", unit: "lbs", item: "ground beef" },
       { amount: "4", unit: "large", item: "potatoes, diced" },
       { amount: "1", unit: "large", item: "onion, diced" },
       { amount: "3", unit: "cloves", item: "garlic, minced" },
@@ -6633,8 +6563,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 65,
     tags: ["high-protein", "family-friendly", "easy-dinner", "meal-prep"],
     ingredients: [
-      { amount: "2", unit: "lbs", item: "ground turkey (93% lean)" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "lbs", item: "ground turkey (93% lean)" },
       { amount: "1", unit: "cup", item: "breadcrumbs" },
       { amount: "1/2", unit: "cup", item: "milk" },
       { amount: "2", unit: "", item: "eggs" },
@@ -6670,8 +6599,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 20,
     tags: ["high-protein", "family-friendly", "easy-dinner", "seafood", "glutenfree"],
     ingredients: [
-      { amount: "4", unit: "", item: "salmon fillets (6 oz each)" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "4", unit: "", item: "salmon fillets (6 oz each)" },
       { amount: "2", unit: "tbsp", item: "olive oil" },
       { amount: "2", unit: "", item: "lemons (1 juiced, 1 sliced)" },
       { amount: "4", unit: "cloves", item: "garlic, minced" },
@@ -6748,8 +6676,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 20,
     tags: ["high-protein", "family-friendly", "easy-dinner", "quick", "glutenfree"],
     ingredients: [
-      { amount: "4", unit: "", item: "salmon fillets (6 oz each)" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "4", unit: "", item: "salmon fillets (6 oz each)" },
       { amount: "1/2", unit: "cup", item: "basil pesto" },
       { amount: "1/4", unit: "cup", item: "grated Parmesan cheese" },
       { amount: "2", unit: "tbsp", item: "pine nuts" },
@@ -6782,8 +6709,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 45,
     tags: ["high-protein", "family-friendly", "easy-dinner"],
     ingredients: [
-      { amount: "1", unit: "lb", item: "ziti pasta" ,
-    nutrition: { calories: 160, protein: 6, carbs: 7, fat: 9, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "lb", item: "ziti pasta" },
       { amount: "1", unit: "lb", item: "ground beef" },
       { amount: "24", unit: "oz", item: "marinara sauce" },
       { amount: "2", unit: "cups", item: "cottage cheese" },
@@ -6820,8 +6746,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 260,
     tags: ["high-protein", "family-friendly", "easy-dinner", "slow-cooker"],
     ingredients: [
-      { amount: "1", unit: "lb", item: "ground beef" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "lb", item: "ground beef" },
       { amount: "1", unit: "jar", item: "marinara sauce (24 oz)" },
       { amount: "15", unit: "oz", item: "ricotta cheese" },
       { amount: "2", unit: "cups", item: "shredded mozzarella cheese" },
@@ -6857,8 +6782,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 35,
     tags: ["high-protein", "family-friendly", "easy-dinner"],
     ingredients: [
-      { amount: "1.5", unit: "lbs", item: "beef sirloin, sliced thin" ,
-    nutrition: { calories: 168, protein: 12, carbs: 7, fat: 6, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1.5", unit: "lbs", item: "beef sirloin, sliced thin" },
       { amount: "8", unit: "oz", item: "mushrooms, sliced" },
       { amount: "1", unit: "medium", item: "onion, diced" },
       { amount: "3", unit: "cloves", item: "garlic, minced" },
@@ -6896,8 +6820,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 25,
     tags: ["high-protein", "family-friendly", "easy-dinner", "quick", "kid-friendly"],
     ingredients: [
-      { amount: "2", unit: "cups", item: "cooked chicken, shredded" ,
-    nutrition: { calories: 150, protein: 10, carbs: 6, fat: 4, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "2", unit: "cups", item: "cooked chicken, shredded" },
       { amount: "2", unit: "cups", item: "shredded Mexican cheese blend" },
       { amount: "8", unit: "", item: "flour tortillas (8 inch)" },
       { amount: "1", unit: "", item: "bell pepper, diced" },
@@ -6934,8 +6857,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 25,
     tags: ["high-protein", "family-friendly", "easy-dinner", "quick"],
     ingredients: [
-      { amount: "1.5", unit: "lbs", item: "chicken breast, sliced thin" ,
-    nutrition: { calories: 205, protein: 12, carbs: 7, fat: 10, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1.5", unit: "lbs", item: "chicken breast, sliced thin" },
       { amount: "4", unit: "cups", item: "broccoli florets" },
       { amount: "1/4", unit: "cup", item: "soy sauce" },
       { amount: "2", unit: "tbsp", item: "honey" },
@@ -6972,8 +6894,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 375,
     tags: ["high-protein", "family-friendly", "easy-dinner", "meal-prep", "slow-cooker", "glutenfree"],
     ingredients: [
-      { amount: "3", unit: "lbs", item: "pork shoulder" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "3", unit: "lbs", item: "pork shoulder" },
       { amount: "1", unit: "cup", item: "BBQ sauce" },
       { amount: "1/2", unit: "cup", item: "chicken broth" },
       { amount: "1", unit: "tbsp", item: "paprika" },
@@ -7054,8 +6975,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 35,
     tags: ["one-pot", "pasta", "chicken", "creamy"],
     ingredients: [
-      { amount: "1.5", unit: "lbs", item: "chicken breast, cut into pieces" ,
-    nutrition: { calories: 162, protein: 11, carbs: 8, fat: 4, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1.5", unit: "lbs", item: "chicken breast, cut into pieces" },
       { amount: "12", unit: "oz", item: "penne pasta" },
       { amount: "3", unit: "cups", item: "chicken broth" },
       { amount: "1", unit: "cup", item: "heavy cream" },
@@ -7090,8 +7010,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 40,
     tags: ["one-pot", "pasta", "vegetarian"],
     ingredients: [
-      { amount: "3", unit: "large", item: "onions, thinly sliced" ,
-    nutrition: { calories: 291, protein: 15, carbs: 18, fat: 12, fiber: 2, sugar: 5, servingSize: "1 serving (serves 4)" }},
+      { amount: "3", unit: "large", item: "onions, thinly sliced" },
       { amount: "12", unit: "oz", item: "pasta" },
       { amount: "4", unit: "cups", item: "beef or vegetable broth" },
       { amount: "1", unit: "cup", item: "gruyere cheese, shredded" },
@@ -7125,8 +7044,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 35,
     tags: ["one-pot", "pasta", "beef"],
     ingredients: [
-      { amount: "1", unit: "lb", item: "ground beef" ,
-    nutrition: { calories: 171, protein: 11, carbs: 8, fat: 5, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "lb", item: "ground beef" },
       { amount: "12", unit: "oz", item: "penne pasta" },
       { amount: "1", unit: "can", item: "crushed tomatoes (28 oz)" },
       { amount: "2", unit: "cups", item: "beef broth" },
@@ -7160,8 +7078,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 30,
     tags: ["one-pot", "pasta", "seafood", "spicy", "glutenfree"],
     ingredients: [
-      { amount: "1", unit: "lb", item: "large shrimp, peeled and deveined" ,
-    nutrition: { calories: 264, protein: 15, carbs: 18, fat: 9, fiber: 2, sugar: 5, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "lb", item: "large shrimp, peeled and deveined" },
       { amount: "12", unit: "oz", item: "linguine" },
       { amount: "3", unit: "cups", item: "chicken broth" },
       { amount: "1", unit: "cup", item: "heavy cream" },
@@ -7329,8 +7246,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 35,
     tags: ["one-pot", "chicken", "creamy", "glutenfree"],
     ingredients: [
-      { amount: "4", unit: "", item: "chicken breasts" ,
-    nutrition: { calories: 150, protein: 10, carbs: 6, fat: 4, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "4", unit: "", item: "chicken breasts" },
       { amount: "1", unit: "cup", item: "heavy cream" },
       { amount: "1/2", unit: "cup", item: "chicken broth" },
       { amount: "1/2", unit: "cup", item: "sun-dried tomatoes, chopped" },
@@ -7365,8 +7281,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 35,
     tags: ["one-pot", "soup", "chicken", "creamy", "glutenfree"],
     ingredients: [
-      { amount: "1", unit: "lb", item: "chicken breast, diced" ,
-    nutrition: { calories: 150, protein: 10, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "lb", item: "chicken breast, diced" },
       { amount: "1", unit: "package", item: "potato gnocchi (16 oz)" },
       { amount: "4", unit: "cups", item: "chicken broth" },
       { amount: "1", unit: "cup", item: "heavy cream" },
@@ -7401,8 +7316,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 35,
     tags: ["one-pot", "soup", "beef"],
     ingredients: [
-      { amount: "1", unit: "lb", item: "ground beef" ,
-    nutrition: { calories: 150, protein: 11, carbs: 11, fat: 7, fiber: 1, sugar: 3, servingSize: "1 serving (serves 4)" }},
+      { amount: "1", unit: "lb", item: "ground beef" },
       { amount: "1", unit: "cup", item: "ditalini or small pasta" },
       { amount: "4", unit: "cups", item: "beef broth" },
       { amount: "1", unit: "can", item: "diced tomatoes (14 oz)" },
@@ -7435,8 +7349,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 40,
     tags: ["one-pot", "soup", "vegan", "glutenfree"],
     ingredients: [
-      { amount: "1.5", unit: "cups", item: "red lentils" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1.5", unit: "cups", item: "red lentils" },
       { amount: "1", unit: "can", item: "coconut milk (14 oz)" },
       { amount: "4", unit: "cups", item: "vegetable broth" },
       { amount: "2", unit: "cups", item: "spinach" },
@@ -7472,8 +7385,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 45,
     tags: ["one-pot", "soup", "chicken", "comfort-food"],
     ingredients: [
-      { amount: "1.5", unit: "lbs", item: "chicken breast, diced" ,
-    nutrition: { calories: 150, protein: 5, carbs: 7, fat: 6, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "1.5", unit: "lbs", item: "chicken breast, diced" },
       { amount: "4", unit: "cups", item: "chicken broth" },
       { amount: "2", unit: "cups", item: "heavy cream" },
       { amount: "3", unit: "", item: "potatoes, diced" },
@@ -7512,8 +7424,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 170,
     tags: ["one-pot", "beef", "slow-cooked", "glutenfree"],
     ingredients: [
-      { amount: "3", unit: "lbs", item: "beef short ribs" ,
-    nutrition: { calories: 150, protein: 5, carbs: 6, fat: 3, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "3", unit: "lbs", item: "beef short ribs" },
       { amount: "2", unit: "cups", item: "red wine" },
       { amount: "2", unit: "cups", item: "beef broth" },
       { amount: "3", unit: "", item: "carrots, cut into chunks" },
@@ -7551,8 +7462,7 @@ export const allRecipes: Recipe[] = [
     totalTime: 55,
     tags: ["one-pot", "sausage", "comfort-food"],
     ingredients: [
-      { amount: "6", unit: "", item: "large sausages" ,
-    nutrition: { calories: 173, protein: 10, carbs: 6, fat: 8, fiber: 1, sugar: 2, servingSize: "1 serving (serves 4)" }},
+      { amount: "6", unit: "", item: "large sausages" },
       { amount: "6", unit: "", item: "potatoes, quartered" },
       { amount: "2", unit: "", item: "onions, sliced" },
       { amount: "2", unit: "cups", item: "beef broth" },
@@ -8539,17 +8449,6 @@ export const allRecipes: Recipe[] = [
   },
   
   // BREAKFAST (1)
-  {
-    instructions: [
-      "Preheat oven to 325?F. Line baking sheet with parchment.",
-      "Mix [2 tbsp soy sauce], [1 tbsp maple syrup], [1 tsp liquid smoke], [1/2 tsp paprika].",
-      "Toss [2 cups coconut flakes] with sauce mixture.",
-      "Spread in single layer on baking sheet.",
-      "Bake 12-15 minutes, stirring every 5 minutes, until golden and crispy.",
-      "Watch carefully to prevent burning.",
-      "Let cool completely to crisp up more. Use as topping for avocado toast, salads, or breakfast bowls."
-    ]
-  },
   {
     id: "breakfast-cloud-bread-sandwich",
     name: "Cloud Bread Breakfast Sandwich",

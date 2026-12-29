@@ -89,7 +89,7 @@ const Auth = () => {
 
     try {
       const validated = signUpSchema.parse(signUpData);
-      const { data, error } = await signUp(validated.email, validated.password, validated.displayName);
+      const { error } = await signUp(validated.email, validated.password, validated.displayName);
 
       if (error) {
         // Log error for debugging
@@ -130,7 +130,7 @@ const Auth = () => {
       if (error instanceof z.ZodError) {
         toast({
           title: 'Validation error',
-          description: error.errors[0].message,
+          description: error.issues[0]?.message ?? "Please check the entered information.",
           variant: 'destructive',
         });
       } else {
@@ -201,7 +201,7 @@ const Auth = () => {
       if (error instanceof z.ZodError) {
         toast({
           title: 'Validation error',
-          description: error.errors[0].message,
+          description: error.issues[0]?.message ?? "Please check the entered information.",
           variant: 'destructive',
         });
       } else {
@@ -242,7 +242,7 @@ const Auth = () => {
       if (error instanceof z.ZodError) {
         toast({
           title: 'Validation error',
-          description: error.errors[0].message,
+          description: error.issues[0]?.message ?? "Please check the entered information.",
           variant: 'destructive',
         });
       }
@@ -266,7 +266,7 @@ const Auth = () => {
               alt="Quick Dish" 
               className="h-24 w-24 object-contain"
               loading="eager"
-              fetchpriority="high"
+              fetchPriority="high"
               decoding="sync"
               crossOrigin="anonymous"
               referrerPolicy="no-referrer"

@@ -437,7 +437,7 @@ const Profile = () => {
                 alt="Avatar"
                 className="w-full h-full object-cover"
                 loading="eager"
-                fetchpriority="high"
+                fetchPriority="high"
                 decoding="sync"
                 crossOrigin="anonymous"
                 referrerPolicy="no-referrer"

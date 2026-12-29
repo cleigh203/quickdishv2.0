@@ -52,7 +52,7 @@ export const RecipeCard = ({ recipe, onClick, showSaveButton = true, showRemoveB
                   imageLoaded ? 'opacity-100' : 'opacity-0'
                 }`}
                 loading={shouldLoadEager ? "eager" : "lazy"}
-                fetchpriority={index < 3 ? "high" : index < 6 ? "auto" : "low"}
+                fetchPriority={index < 3 ? "high" : index < 6 ? "auto" : "low"}
                 decoding={shouldLoadEager ? "sync" : "async"}
                 crossOrigin="anonymous"
                 referrerPolicy="no-referrer"
@@ -93,7 +93,7 @@ export const RecipeCard = ({ recipe, onClick, showSaveButton = true, showRemoveB
                 imageLoaded ? 'opacity-100' : 'opacity-0'
               }`}
               loading={shouldLoadEager ? "eager" : "lazy"}
-              fetchpriority={index < 3 ? "high" : index < 6 ? "auto" : "low"}
+              fetchPriority={index < 3 ? "high" : index < 6 ? "auto" : "low"}
               decoding={shouldLoadEager ? "sync" : "async"}
               crossOrigin="anonymous"
               referrerPolicy="no-referrer"

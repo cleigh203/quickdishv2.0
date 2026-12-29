@@ -127,7 +127,7 @@ export const useSavedRecipes = () => {
 
       // COMMENTED OUT: No localStorage merging - only database storage
       // Merge with any locally saved favorites (acts as a fallback if DB insert fails)
-      let merged: SavedRecipe[] = data || [];
+      const merged: SavedRecipe[] = data || [];
       /*
       try {
         const local = localStorage.getItem('favorites');

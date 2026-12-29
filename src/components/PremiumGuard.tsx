@@ -27,12 +27,12 @@ export const PremiumGuard = ({ children }: PremiumGuardProps) => {
   if (!isPremium) {
     // Track upgrade shown
     if (user) {
-      trackUpgradeShown('premium_guard', user.id);
+      trackUpgradeShown('premium_guard');
     }
 
     const handleUpgradeClick = () => {
       if (user) {
-        trackUpgradeClicked('premium_guard', user.id);
+        trackUpgradeClicked('premium_guard');
       }
       navigate("/premium");
     };

@@ -1,3 +1,4 @@
+import { catalogCategory, validateRecipe } from '../_shared/bulkRecipeValidation.ts';
 import { fail, preflight, readJson, requireAdmin, RequestError } from '../_shared/security.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.7.1';
@@ -21,6 +22,10 @@ const VALID_CATEGORIES = [
   'Healthy Bowls',
   'Leftover Magic',
   'Family Favorites',
+  'Seasonal Favorites',
+  'Clean Eats',
+  'One Pot Meals',
+  'Family Approved',
 ] as const;
 
 interface RecipeOptions {
@@ -85,7 +90,7 @@ serve(async (req) => {
         let categoryGuidance = '';
         
         switch (category) {
-          case 'Restaurant Copycats':
+          case 'Restaurant Copycats': {
             const restaurant = options.restaurantName || 'popular restaurants';
             categoryGuidance = `
 RESTAURANT COPYCAT RULES:
@@ -96,7 +101,8 @@ RESTAURANT COPYCAT RULES:
 - Examples: Panera Broccoli Cheddar Soup, Chick-fil-A Sandwich, Red Lobster Biscuits`;
             break;
             
-          case 'Leftover Magic':
+          }
+          case 'Leftover Magic': {
             const leftover = options.leftoverIngredient || 'common leftovers';
             categoryGuidance = `
 LEFTOVER MAGIC RULES:
@@ -108,6 +114,8 @@ LEFTOVER MAGIC RULES:
 - Examples: Leftover Turkey Soup, Leftover Mashed Potato Pancakes, Leftover Rice Casserole`;
             break;
             
+          }
+          case 'Clean Eats':
           case 'Healthy Bowls':
             categoryGuidance = `
 HEALTHY BOWLS RULES:
@@ -129,6 +137,7 @@ QUICK AND EASY RULES:
 - Description must mention speed`;
             break;
             
+          case 'One Pot Meals':
           case 'One Pot Wonders':
             categoryGuidance = `
 ONE POT WONDERS RULES:
@@ -149,6 +158,7 @@ HALLOWEEN RULES:
 - Festive presentation mentioned`;
             break;
             
+          case 'Seasonal Favorites':
           case 'Fall Favorites':
             categoryGuidance = `
 FALL FAVORITES RULES:
@@ -178,13 +188,13 @@ ${options.cookTime ? `TIME LIMIT: Under ${options.cookTime} minutes total` : ''}
 RECIPE STANDARDS:
 - Use common, accessible ingredients available in most grocery stores
 - Include precise measurements (cups, tablespoons, teaspoons, pounds, ounces)
-- Safe cooking temperatures: 165°F for chicken, 145°F for pork/beef, 140°F for fish
+- Use a food thermometer: poultry, leftovers and casseroles 165°F; ground beef/pork 160°F; whole beef/pork cuts 145°F followed by a 3-minute rest; fish 145°F. Do not suggest undercooking perishable ingredients.
 - Realistic prep and cook times
 - Default to 4-6 servings
 - 5-15 ingredients total
 - 4-12 clear, numbered steps
 - Include difficulty level: Easy, Medium, or Hard
-- Provide nutritional estimates (calories, protein, carbs, fat)
+- Provide approximate nutritional values per serving (calories, protein, carbs, fat, fiber, sugar) only when estimable; do not fabricate missing values.
 
 Return ONLY valid JSON in this exact format (no markdown, no extra text):
 {
@@ -209,7 +219,9 @@ Return ONLY valid JSON in this exact format (no markdown, no extra text):
     "calories": 350,
     "protein": 25,
     "carbs": 40,
-    "fat": 12
+    "fat": 12,
+    "fiber": 4,
+    "sugar": 3
   }
 }`;
 
@@ -252,11 +264,11 @@ Return ONLY valid JSON in this exact format (no markdown, no extra text):
         // Clean markdown formatting if present
         recipeData = recipeData.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
 
-        let recipe;
+        let recipe: unknown;
         try {
           recipe = JSON.parse(recipeData);
         } catch (parseError) {
-          console.error('Failed to parse recipe JSON:', recipeData);
+          console.error('Failed to parse generated recipe JSON');
           errors.push({ recipe: i + 1, error: 'Invalid JSON response from AI' });
           continue;
         }
@@ -269,30 +281,25 @@ Return ONLY valid JSON in this exact format (no markdown, no extra text):
           continue;
         }
 
+        const normalized = validation.recipe;
+
         // Prepare recipe for database
         const recipeId = `ai-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
         const dbRecipe = {
           recipe_id: recipeId,
-          name: recipe.name,
-          description: recipe.description,
-          cuisine: recipe.cuisine || 'Various',
-          difficulty: recipe.difficulty || 'Medium',
-          prep_time: `${recipe.prepTime} min`,
-          cook_time: `${recipe.cookTime} min`,
-          servings: recipe.servings || 4,
-          ingredients: recipe.ingredients,
-          instructions: recipe.instructions,
-          nutrition: recipe.nutritionalInfo ? {
-            calories: recipe.nutritionalInfo.calories,
-            protein: recipe.nutritionalInfo.protein,
-            carbs: recipe.nutritionalInfo.carbs,
-            fat: recipe.nutritionalInfo.fat,
-            fiber: 0,
-            sugar: 0,
-            servingSize: `1 serving (serves ${recipe.servings || 4})`
-          } : null,
-          tags: [...(recipe.tags || []), category.toLowerCase()],
-          image_url: `https://source.unsplash.com/800x600/?${encodeURIComponent(recipe.name)},food`,
+          name: normalized.name,
+          description: normalized.description,
+          cuisine: normalized.cuisine || 'Various',
+          difficulty: normalized.difficulty || 'Medium',
+          prep_time: `${normalized.prepTime} min`,
+          cook_time: `${normalized.cookTime} min`,
+          servings: normalized.servings || 4,
+          ingredients: normalized.ingredients,
+          instructions: normalized.instructions,
+          nutrition: normalized.nutrition,
+          category: catalogCategory(category),
+          tags: [...(normalized.tags || []), category.toLowerCase()],
+          image_url: null,
           source: 'ai_generated',
           ai_generated: true,
           needs_validation: true,
@@ -314,7 +321,7 @@ Return ONLY valid JSON in this exact format (no markdown, no extra text):
           continue;
         }
 
-        console.log(`✓ Recipe ${i + 1} generated and saved: ${recipe.name}`);
+        console.log(`✓ Recipe ${i + 1} generated and saved: ${normalized.name}`);
         generatedRecipes.push(savedRecipe);
 
         // Small delay to avoid rate limiting
@@ -333,7 +340,7 @@ Return ONLY valid JSON in this exact format (no markdown, no extra text):
 
     return new Response(
       JSON.stringify({
-        success: true,
+        success: generatedRecipes.length > 0,
         generated: generatedRecipes.length,
         requested: count,
         recipes: generatedRecipes,

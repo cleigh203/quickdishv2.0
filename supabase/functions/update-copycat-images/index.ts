@@ -51,7 +51,7 @@ serve(async (req) => {
 
       if (error) {
         console.error(`Failed to update ${update.recipe_id}:`, error);
-        results.push({ recipe_id: update.recipe_id, success: false, error: error.message });
+        results.push({ recipe_id: update.recipe_id, success: false, error: 'Operation failed' });
       } else {
         console.log(`Updated ${update.recipe_id}`);
         results.push({ recipe_id: update.recipe_id, success: true });
@@ -70,9 +70,9 @@ serve(async (req) => {
     );
 
   } catch (error) {
-    console.error('Update error:', error);
+    console.error('Image update failed');
     return new Response(
-      JSON.stringify({ success: false, error: error.message }),
+      JSON.stringify({ success: false, error: 'Operation failed' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }

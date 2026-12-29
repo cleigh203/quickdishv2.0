@@ -8,6 +8,8 @@ export const useVoiceSearch = (onTranscript: (text: string) => void) => {
   const [isNative, setIsNative] = useState(false);
   const recognitionRef = useRef<any>(null);
   const nativeListenersRef = useRef<any[]>([]);
+  const nativeActiveRef = useRef(false);
+  const nativeCapRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inactivityTimerRef = useRef<any>(null);
   const lastHeardAtRef = useRef<number>(0);
 
@@ -58,55 +60,43 @@ export const useVoiceSearch = (onTranscript: (text: string) => void) => {
         // Native platform - use Capacitor plugin
         const { SpeechRecognition } = await import('@capacitor-community/speech-recognition');
         
-        await SpeechRecognition.requestPermissions();
-        
-        await SpeechRecognition.start({
-          language: "en-US",
+        if (nativeActiveRef.current) return;
+        const permission = await SpeechRecognition.requestPermissions();
+        if (permission.speechRecognition !== 'granted') {
+          toast({ title: 'Microphone permission is required', description: 'You can still search by typing.' });
+          return;
+        }
+        if (nativeActiveRef.current) return;
+        nativeActiveRef.current = true;
+        await Promise.allSettled(nativeListenersRef.current.splice(0).map((listener) => listener.remove()));
+        const restartInactivity = () => {
+          if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
+          inactivityTimerRef.current = setTimeout(() => { void stopListening(); }, 2000);
+        };
+        nativeListenersRef.current.push(await SpeechRecognition.addListener('partialResults', (data) => {
+          if (nativeActiveRef.current && data.matches?.[0]) {
+            onTranscript(data.matches[0]);
+            restartInactivity();
+          }
+        }));
+        nativeListenersRef.current.push(await SpeechRecognition.addListener('listeningState', ({ status }) => {
+          if (status === 'stopped') {
+            nativeActiveRef.current = false;
+            setIsListening(false);
+            if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
+            if (nativeCapRef.current) clearTimeout(nativeCapRef.current);
+            void Promise.allSettled(nativeListenersRef.current.splice(0).map((listener) => listener.remove()));
+          }
+        }));
+        setIsListening(true);
+        nativeCapRef.current = setTimeout(() => { void stopListening(); }, 6000);
+        const result = await SpeechRecognition.start({
+          language: 'en-US',
           maxResults: 1,
-          prompt: "Say something...",
           partialResults: true,
           popup: false,
         });
-
-        // Clean up previous listeners
-        nativeListenersRef.current.forEach((l: any) => l.remove && l.remove());
-        nativeListenersRef.current = [];
-
-        const restartInactivity = () => {
-          lastHeardAtRef.current = Date.now();
-          if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
-          inactivityTimerRef.current = setTimeout(() => {
-            // If no new speech for 2000ms, stop listening to finalize
-            // Increased timeout to give user more time to speak
-            stopListening();
-          }, 2000);
-        };
-
-        const l1 = await SpeechRecognition.addListener("partialResults", (data: any) => {
-          if (data?.matches?.[0]) {
-            onTranscript(data.matches[0]);
-            restartInactivity();
-          }
-        });
-        const l2 = await SpeechRecognition.addListener("result", (data: any) => {
-          if (data?.matches?.[0]) {
-            onTranscript(data.matches[0]);
-            restartInactivity();
-          }
-        });
-        const l3 = await SpeechRecognition.addListener("end", () => {
-          setIsListening(false);
-        });
-        const l4 = await SpeechRecognition.addListener("error", () => {
-          setIsListening(false);
-        });
-        nativeListenersRef.current.push(l1, l2, l3, l4);
-
-        setIsListening(true);
-        // Safety timeout: hard cap at 6s
-        setTimeout(() => {
-          stopListening();
-        }, 6000);
+        if (nativeActiveRef.current && result.matches?.[0]) onTranscript(result.matches[0]);
       } else {
         // Web platform - use Web Speech API
         const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
@@ -172,6 +162,7 @@ export const useVoiceSearch = (onTranscript: (text: string) => void) => {
         setIsListening(true);
       }
     } catch (error) {
+      if (isNative && nativeActiveRef.current) void stopListening();
       console.error('Error starting voice recognition:', error);
       toast({
         title: "Error",
@@ -184,11 +175,14 @@ export const useVoiceSearch = (onTranscript: (text: string) => void) => {
   const stopListening = useCallback(async () => {
     try {
       if (isNative) {
+        nativeActiveRef.current = false;
+        if (nativeCapRef.current) clearTimeout(nativeCapRef.current);
+        nativeCapRef.current = null;
+        if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
+        inactivityTimerRef.current = null;
+        await Promise.allSettled(nativeListenersRef.current.splice(0).map((listener) => listener.remove()));
         const { SpeechRecognition } = await import('@capacitor-community/speech-recognition');
         await SpeechRecognition.stop();
-        // Remove native listeners
-        nativeListenersRef.current.forEach((l: any) => l.remove && l.remove());
-        nativeListenersRef.current = [];
       } else if (recognitionRef.current) {
         recognitionRef.current.stop();
         recognitionRef.current = null;

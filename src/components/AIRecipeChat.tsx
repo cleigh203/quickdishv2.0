@@ -107,7 +107,7 @@ export const AIRecipeChat: React.FC = () => {
       setSavedRecipes(recipes);
     } catch (error: any) {
       console.error('Error loading saved recipes:', error);
-      trackChatError('Failed to load saved recipes', error.message, user.id);
+      trackChatError('Failed to load saved recipes', error.message);
       toast({
         title: "Failed to load recipes",
         description: "Please refresh the page",
@@ -137,7 +137,7 @@ export const AIRecipeChat: React.FC = () => {
       setMessages(history);
     } catch (error: any) {
       console.error('Error loading chat history:', error);
-      trackChatError('Failed to load chat history', error.message, user.id);
+      trackChatError('Failed to load chat history', error.message);
     }
   };
 
@@ -198,7 +198,7 @@ export const AIRecipeChat: React.FC = () => {
     }
 
     // Track analytics
-    trackMessageSent(text.length, user?.id);
+    trackMessageSent(text.length);
     setRateLimitCount(prev => prev + 1);
 
     const timestamp = Date.now();
@@ -238,7 +238,7 @@ export const AIRecipeChat: React.FC = () => {
         setMessages(prev => 
           prev.map(m => m.timestamp === timestamp ? { ...m, status: 'error' as const } : m)
         );
-        trackChatError(data.error, 'AI response error', user?.id);
+        trackChatError(data.error, 'AI response error');
         toast({
           title: "Chat error",
           description: data.error,
@@ -254,7 +254,7 @@ export const AIRecipeChat: React.FC = () => {
 
       // Track recipe mentions
       data.recipeIds?.forEach((recipeId: string) => {
-        trackRecipeMentioned(recipeId, user?.id);
+        trackRecipeMentioned(recipeId);
       });
 
       const aiMessage: Message = {
@@ -271,7 +271,7 @@ export const AIRecipeChat: React.FC = () => {
       setMessages(prev => 
         prev.map(m => m.timestamp === timestamp ? { ...m, status: 'error' as const } : m)
       );
-      trackChatError(error.message, 'Network error', user?.id);
+      trackChatError(error.message, 'Network error');
       toast({
         title: "Failed to send message",
         description: "Please try again",
@@ -283,7 +283,7 @@ export const AIRecipeChat: React.FC = () => {
   };
 
   const handleRecipeClick = (recipeId: string) => {
-    trackRecipeClicked(recipeId, user?.id);
+    trackRecipeClicked(recipeId);
   };
 
   const handlePromptClick = (prompt: string) => {

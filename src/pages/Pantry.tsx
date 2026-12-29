@@ -1,3 +1,4 @@
+import { isProductBarcode } from '@/lib/productBarcode';
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useScrollToTop } from "@/hooks/useScrollToTop";
@@ -118,6 +119,9 @@ const Pantry = () => {
   const lastQueued = useRef<string | null>(null);
   const revision = useRef(0);
   const activeOwner = useRef(user?.id);
+  const scanGeneration = useRef(0);
+  const scanBusy = useRef(false);
+  const [isNativeScanning, setIsNativeScanning] = useState(false);
   activeOwner.current = user?.id;
   const { allRecipes: recipeCatalog, isLoading: catalogLoading } = useAllRecipes(Boolean(user));
   const [searchQuery, setSearchQuery] = useState("");
@@ -355,10 +359,16 @@ const Pantry = () => {
   };
 
   const handleBarcodeScan = async (barcode: string) => {
+    const owner = user?.id;
+    if (!owner || !isProductBarcode(barcode)) {
+      toast({ title: "Invalid product barcode", description: "Enter 6–14 digits.", variant: "destructive" });
+      return;
+    }
     setScannedBarcode(barcode);
     toast({ title: "Looking up product...", description: `Barcode: ${barcode}` });
 
     const productInfo = await lookupProduct(barcode);
+    if (activeOwner.current !== owner) return;
 
     if (productInfo) {
       // Auto-fill the form with product info
@@ -397,150 +407,54 @@ const Pantry = () => {
   };
 
   const handleScanBarcode = async () => {
-    console.log('🎯 Scan barcode button clicked');
-    
+    if (scanBusy.current || !user) return;
+    const owner = user.id;
+    const generation = ++scanGeneration.current;
+    const isCurrent = () => activeOwner.current === owner && scanGeneration.current === generation;
+    const openWebScanner = () => {
+      if (!isCurrent()) return;
+      if (navigator.mediaDevices?.getUserMedia) setIsScannerOpen(true);
+      else {
+        toast({ title: 'Camera unavailable', description: 'Enter the product barcode manually.' });
+        setIsManualBarcodeOpen(true);
+      }
+    };
+    scanBusy.current = true;
+    setIsNativeScanning(true);
     try {
-      console.log('📱 Checking platform...');
       const { Capacitor } = await import('@capacitor/core');
-      const isNative = Capacitor.isNativePlatform();
-      console.log('Platform:', isNative ? 'NATIVE' : 'WEB');
-      
-      if (!isNative) {
-        if (navigator.mediaDevices?.getUserMedia) {
-          setIsScannerOpen(true);
-        } else {
-          toast({ title: 'Camera unavailable', description: 'You can still enter a product barcode manually.' });
-          setIsManualBarcodeOpen(true);
+      if (!isCurrent()) return;
+      if (!Capacitor.isNativePlatform()) { openWebScanner(); return; }
+      const { BarcodeScanner: NativeScanner } = await import('@capacitor-mlkit/barcode-scanning');
+      if (!isCurrent()) return;
+      if (Capacitor.getPlatform() === 'android') {
+        const { available } = await NativeScanner.isGoogleBarcodeScannerModuleAvailable();
+        if (!isCurrent()) return;
+        if (!available) {
+          // The optional Google scanner module installs asynchronously. Keep the existing web/manual fallback usable.
+          void NativeScanner.installGoogleBarcodeScannerModule().catch(() => undefined);
+          openWebScanner();
+          return;
         }
-        return;
       }
-
-      console.log('📷 Importing BarcodeScanner...');
-      const { BarcodeScanner } = await import('@capacitor-community/barcode-scanner');
-      console.log('✅ BarcodeScanner imported');
-      
-      console.log('🔐 Checking camera permission...');
-      const status = await BarcodeScanner.checkPermission({ force: true });
-      console.log('Permission status:', status);
-      
-      if (!status.granted) {
-        console.log('❌ Permission denied');
-        toast({
-          title: "Camera permission denied",
-          description: "Please enable camera access in device settings"
-        });
-        setIsManualBarcodeOpen(true);
-        return;
-      }
-      
-      console.log('✅ Permission granted');
-      console.log('🎬 Hiding UI...');
-      document.body.classList.add('scanner-active');
-      document.querySelector('html')?.classList.add('scanner-active');
-      document.querySelector('.pantry-page')?.classList.add('scanner-active');
-      
-      // Show cancel button
-      const cancelButton = document.createElement('button');
-      cancelButton.textContent = '✕ Cancel';
-      cancelButton.className = 'scanner-cancel-button';
-      cancelButton.style.cssText = `
-        position: fixed;
-        top: 20px;
-        left: 50%;
-        transform: translateX(-50%);
-        z-index: 99999;
-        background: rgba(0, 0, 0, 0.8);
-        color: white;
-        padding: 12px 24px;
-        border-radius: 24px;
-        font-weight: 600;
-        border: none;
-        font-size: 16px;
-      `;
-      cancelButton.onclick = async () => {
-        console.log('🚫 Cancel button clicked');
-        try {
-          await BarcodeScanner.stopScan();
-        } catch {}
-        document.body.classList.remove('scanner-active');
-        document.querySelector('html')?.classList.remove('scanner-active');
-        document.querySelector('.pantry-page')?.classList.remove('scanner-active');
-        cancelButton.remove();
-      };
-      document.body.appendChild(cancelButton);
-      
-      console.log('🔧 Preparing scanner...');
-      await BarcodeScanner.prepare();
-      console.log('✅ Scanner prepared');
-      
-      console.log('📸 Starting scan...');
-      // startScan returns a promise that resolves when a barcode is detected
-      const result = await BarcodeScanner.startScan();
-      console.log('Scan result received:', result);
-      
-      // Remove cancel button
-      cancelButton.remove();
-      
-      // Cleanup
-      console.log('🧹 Cleaning up...');
-      await BarcodeScanner.stopScan();
-      document.body.classList.remove('scanner-active');
-      document.querySelector('html')?.classList.remove('scanner-active');
-      document.querySelector('.pantry-page')?.classList.remove('scanner-active');
-      
-      if (result && result.hasContent && result.content) {
-        console.log('✅ Barcode scanned:', result.content);
-        await handleBarcodeScan(result.content);
-      } else {
-        console.log('⚠️ No barcode content in result:', result);
-        toast({
-          title: "No barcode detected",
-          description: "Please try again or enter manually"
-        });
+      const result = await NativeScanner.scan();
+      if (!isCurrent()) return;
+      const barcode = result.barcodes.map(item => item.rawValue?.trim()).find(value => value && isProductBarcode(value));
+      if (barcode) await handleBarcodeScan(barcode);
+      else {
+        toast({ title: 'No product barcode detected', description: 'Enter a product barcode manually or try again.' });
         setIsManualBarcodeOpen(true);
       }
-      
-    } catch (error: any) {
-      console.error('💥 Scanner error:', error);
-      console.error('Error message:', error?.message);
-      console.error('Error stack:', error?.stack);
-      
-      // Remove cancel button if it exists
-      const cancelButton = document.querySelector('.scanner-cancel-button');
-      if (cancelButton) {
-        cancelButton.remove();
+    } catch {
+      if (isCurrent()) {
+        toast({ title: 'Scanner unavailable or cancelled', description: 'You can enter the barcode manually or try again.' });
+        setIsManualBarcodeOpen(true);
       }
-      
-      // Cleanup on error
-      try {
-        const { BarcodeScanner } = await import('@capacitor-community/barcode-scanner');
-        await BarcodeScanner.stopScan();
-      } catch (cleanupError) {
-        console.error('Cleanup error:', cleanupError);
+    } finally {
+      if (scanGeneration.current === generation) {
+        scanBusy.current = false;
+        setIsNativeScanning(false);
       }
-      
-      document.body.classList.remove('scanner-active');
-      document.querySelector('html')?.classList.remove('scanner-active');
-      document.querySelector('.pantry-page')?.classList.remove('scanner-active');
-      
-      toast({
-        title: "Scanner error",
-        description: error?.message || "Please try manual entry",
-        variant: "destructive"
-      });
-      setIsManualBarcodeOpen(true);
-    }
-  };
-
-  const handleCancelScan = async () => {
-    try {
-      const { BarcodeScanner } = await import('@capacitor-community/barcode-scanner');
-      await BarcodeScanner.stopScan();
-      document.body.classList.remove('scanner-active');
-      document.querySelector('html')?.classList.remove('scanner-active');
-      document.querySelector('.pantry-page')?.classList.remove('scanner-active');
-    } catch (error) {
-      console.error('Error stopping scanner:', error);
     }
   };
 
@@ -660,21 +574,9 @@ const Pantry = () => {
     );
   };
 
-  // Cleanup scanner on component unmount
-  useEffect(() => {
-    return () => {
-      // Cleanup scanner when component unmounts
-      const cleanup = async () => {
-        try {
-          const { BarcodeScanner } = await import('@capacitor-community/barcode-scanner');
-          await BarcodeScanner.stopScan();
-          document.body.classList.remove('scanner-active');
-          document.querySelector('html')?.classList.remove('scanner-active');
-          document.querySelector('.pantry-page')?.classList.remove('scanner-active');
-        } catch {}
-      };
-      cleanup();
-    };
+  useEffect(() => () => {
+    scanGeneration.current++;
+    scanBusy.current = false;
   }, []);
 
   return (
@@ -778,7 +680,7 @@ const Pantry = () => {
             {/* Scan Barcode Button */}
             <Button
               onClick={handleScanBarcode}
-              disabled={lookingUpProduct}
+              disabled={lookingUpProduct || isNativeScanning}
               variant="outline"
               className="w-full"
             >
@@ -1028,15 +930,7 @@ const Pantry = () => {
 
       <BottomNav />
 
-      {/* Scanner Back Button Overlay */}
-      <div className="scanner-overlay hidden">
-        <button
-          onClick={handleCancelScan}
-          className="scanner-back-button"
-        >
-          ✕ Cancel Scan
-        </button>
-      </div>
+
     </div>
   );
 };

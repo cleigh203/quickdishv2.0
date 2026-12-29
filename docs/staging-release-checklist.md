@@ -10,4 +10,21 @@ Do not promote the security branch or deploy its backend to production until all
 6. Verify the support-assisted account-deletion process (including ongoing billing, auth account removal, and data retention requirements); do not represent partial row deletion as account deletion.
 7. Re-run frontend, database, billing, and security checks, obtain release approval, and retain the prior deployment for rollback. Test on the protected Vercel preview before assigning production domains.
 
-Local offline checks: node --test tests/release-security.test.mjs. These tests do not substitute for database or provider integration checks.
+Local checks: npm ci --ignore-scripts; npm audit --omit=dev --audit-level=low; npm audit --audit-level=low; npm run typecheck; node --test tests/*.test.mjs; npm run build; npm run build:native; npx --no-install cap sync android. These tests do not substitute for database or provider integration checks.
+
+Native validation: compile an Android debug APK with the Android SDK and JDK 21 for the generated Capacitor 7 Android configuration. Test the Google barcode scanner on a physical device with and without the scanner module and camera permission; also test manual input, denied microphone access, voice recognition stopping, and user sign-out during scanning. The JS native bundle alone is not an APK or device test.
+
+Dependency notes: keep the scoped postcss-selector-parser override at a patched 6.x version until typography upgrades its pin. The Capacitor CLI tar override uses a patched 8.x release; Node 22.12+ is required (CI uses 24). Remove the override once Capacitor itself ships a patched dependency. The unused optional Capacitor Assets tool is removed; checked-in native assets remain intact.
+
+Archived legacy recipe snapshots are outside the TypeScript build but remain available for review. The active Supabase catalog was not modified. Malformed historical ingredient-embedded nutrition data was removed instead of presenting unreliable estimates. The incomplete coconut-bacon instructions are preserved in the archive rather than served as a complete recipe.
+
+Bulk generation validation: verify representative categories, ingredient shapes, time bounds, missing nutrition, empty generation results, and real admin authorization against staging only. Generated entries remain unverified until content review; food safety guidance uses the federal minimum-temperature chart (https://www.foodsafety.gov/food-safety-charts/safe-minimum-internal-temperatures).
+
+## December 29, 2026 checkpoint (not approved for production)
+
+- Strict clean dependency install succeeded, with zero npm audit findings in production and full dependency trees.
+- Application and Node/Vite TypeScript checks, web build, native JavaScript bundle and Android Capacitor sync passed.
+- All 58 offline regression tests passed; all 24 Edge Function entry points passed Deno type checking.
+- ESLint remains open: 171 explicit-any errors, 37 hook dependency warnings, 28 Fast Refresh export warnings. No lint rule was disabled. Review high-risk account/auth/billing and data-isolation hooks first, then remaining types and warnings. Fix the ineffective dynamic import of RecipeDetail or document the intentional chunking tradeoff.
+- Outstanding: real browser end-to-end tests with isolated synthetic accounts, Supabase staging RLS/migration and data integrity tests, Stripe test-mode lifecycle checks, live AI and integration checks against isolated test services, physical Android camera/microphone tests and APK compilation, final release review. Native bundle and sync are not hardware or APK validation.
+- No production deployment, merge to main, or live data/payment changes were made in this checkpoint.

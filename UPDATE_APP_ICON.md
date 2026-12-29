@@ -198,18 +198,6 @@ In Android Studio:
 
 ---
 
-## Recommended: Use Method 3 (Capacitor Assets)
+## Recommended: Use Method 3 (Android Asset Studio)
 
-This is the easiest and most reliable method. It handles all the sizing automatically.
-
-```bash
-# Install globally
-npm install -g @capacitor/assets
-
-# Generate icons (replace with your actual icon path)
-npx @capacitor/assets generate \
-  --iconPath ./assets/quickdish-icon.png \
-  --iconBackgroundColor "#FF6B35" \
-  --iconBackgroundColorDark "#FF4500"
-```
-
+The app's existing icon and splash image resources are already checked in. The optional Capacitor Assets generator has been removed from the dependency tree because its HTML-parser dependencies have unresolved security advisories. Use Android Studio's Image Asset tool or Method 3 to regenerate icons without installing that package.

@@ -51,7 +51,7 @@ export const RecipeAIChatDialog: React.FC<RecipeAIChatDialogProps> = ({ recipe, 
   const handleSend = async (text: string = input) => {
     if (!text.trim() || isLoading) return;
 
-    trackMessageSent(text.length, user?.id);
+    trackMessageSent(text.length);
 
     const userMessage: Message = { role: 'user', content: text };
     setMessages(prev => [...prev, userMessage]);
@@ -97,7 +97,7 @@ export const RecipeAIChatDialog: React.FC<RecipeAIChatDialogProps> = ({ recipe, 
         return;
       }
 
-      trackRecipeMentioned(recipe.id, user?.id);
+      trackRecipeMentioned(recipe.id);
 
       const aiMessage: Message = {
         role: 'assistant',
@@ -171,7 +171,7 @@ export const RecipeAIChatDialog: React.FC<RecipeAIChatDialogProps> = ({ recipe, 
               alt={recipe.name}
               className="w-16 h-16 rounded-lg object-cover flex-shrink-0"
               loading="eager"
-              fetchpriority="high"
+              fetchPriority="high"
               decoding="sync"
               crossOrigin="anonymous"
               referrerPolicy="no-referrer"

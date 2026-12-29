@@ -1,0 +1,13 @@
+Incomplete historical recipe record; original metadata and ingredient list are missing. Not served to users.
+
+  {
+    instructions: [
+      "Preheat oven to 325?F. Line baking sheet with parchment.",
+      "Mix [2 tbsp soy sauce], [1 tbsp maple syrup], [1 tsp liquid smoke], [1/2 tsp paprika].",
+      "Toss [2 cups coconut flakes] with sauce mixture.",
+      "Spread in single layer on baking sheet.",
+      "Bake 12-15 minutes, stirring every 5 minutes, until golden and crispy.",
+      "Watch carefully to prevent burning.",
+      "Let cool completely to crisp up more. Use as topping for avocado toast, salads, or breakfast bowls."
+    ]
+  },

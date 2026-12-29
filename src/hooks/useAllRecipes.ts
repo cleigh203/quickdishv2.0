@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Recipe } from '@/types/recipe';
+import { nutritionSchema } from '@/lib/nutritionSchema';
 import { retryOperation } from '@/utils/errorHandling';
 
 // Cache version - increment this to force all users to refresh
-const CACHE_VERSION = 'v4';
+const CACHE_VERSION = 'v5';
 const PAGE_SIZE = 500;
 const CACHE_KEY = `all_recipes_cache_${CACHE_VERSION}`;
 const CACHE_DURATION = 60000; // 1 minute for testing (was 1 hour)
@@ -92,7 +93,7 @@ export const useAllRecipes = (enabled = true) => {
             image: dbRecipe.image_url,
             imageUrl: dbRecipe.image_url,
             tags: dbRecipe.tags || [],
-            nutrition: dbRecipe.nutrition,
+            nutrition: nutritionSchema.safeParse(dbRecipe.nutrition).data,
             isVerified: Boolean(dbRecipe.verified),
           }));
           catalog.push(...transformedPage);

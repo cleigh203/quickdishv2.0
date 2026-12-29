@@ -127,7 +127,7 @@ serve(async (req) => {
         results.push({
           recipeId,
           success: false,
-          error: error.message
+          error: 'Operation failed'
         });
       }
     }
@@ -138,9 +138,9 @@ serve(async (req) => {
     );
 
   } catch (error) {
-    console.error('Batch regeneration error:', error);
+    console.error('Batch regeneration failed');
     return new Response(
-      JSON.stringify({ error: error.message }),
+      JSON.stringify({ error: 'Operation failed' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }

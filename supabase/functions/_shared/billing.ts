@@ -78,7 +78,9 @@ export async function customerForUser(db: DB, stripe: Stripe, user: AuthUser, cr
 export async function currentBilling(stripe: Stripe, customerId: string, priceId: string) {
   const list = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 });
   if (list.has_more) throw new RequestError(409, 'Billing account needs support verification');
-  const matching = list.data.filter(s => approvedSubscription(s, priceId))
+  if (!Array.isArray(list.data)) throw new RequestError(503, 'Billing subscriptions could not be verified');
+  const subscriptions: Stripe.Subscription[] = list.data;
+  const matching = subscriptions.filter(s => approvedSubscription(s, priceId))
     .sort((a, b) => b.created - a.created);
   const active = matching.filter(s => s.status === 'active' || s.status === 'trialing');
   if (active.length > 1) throw new RequestError(409, 'Billing account needs support verification');

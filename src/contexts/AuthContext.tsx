@@ -192,6 +192,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         password,
         options: {
           data: {
+            display_name: displayName,
             full_name: displayName
           }
           // NO emailRedirectTo - let Supabase handle it with default settings

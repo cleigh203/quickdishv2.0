@@ -20,10 +20,14 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
-      - run: node --test tests/release-security.test.mjs
-      - run: npm ci --legacy-peer-deps --ignore-scripts
-      - run: npm audit --audit-level=high
+      - run: npm ci --ignore-scripts
+      - run: npm audit --omit=dev --audit-level=low
+      - run: npm audit --audit-level=low
+      - run: npm run typecheck
+      - run: node --test tests/*.test.mjs
       - run: npm run build
+      - run: npm run build:native
+      - run: npx --no-install cap sync android
   edge-typecheck:
     runs-on: ubuntu-latest
     timeout-minutes: 15

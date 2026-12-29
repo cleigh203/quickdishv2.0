@@ -77,7 +77,7 @@ export const isIOS = async (): Promise<boolean> => {
 /**
  * Get platform at build time (for conditional imports)
  */
-export const BUILD_PLATFORM: Platform = import.meta.env.VITE_PLATFORM === 'native' 
+export const BUILD_PLATFORM: 'web' | 'native' = import.meta.env.VITE_PLATFORM === 'native'
   ? 'native' 
   : 'web';
 
