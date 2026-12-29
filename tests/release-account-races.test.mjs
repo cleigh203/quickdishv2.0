@@ -166,3 +166,215 @@ test('generated history paginates, rejects invalid rows and discards late accoun
   assert.equal(h.render(useGeneratedRecipes).generatedRecipes.length, 0);
   h.unmount();
 });
+
+// PostgREST's builders are lazy thenables: record requests only when awaited.
+function databaseMock() {
+  const pending = [];
+  const supabase = {
+    from(table) {
+      const request = { table, action: 'select', filters: {}, values: null };
+      const d = deferred(); let sent = false;
+      return {
+        select() { return this; }, order() { return this; }, range() { return this; }, limit() { return this; },
+        eq(key, value) { request.filters[key] = value; return this; },
+        insert(values) { request.action = 'insert'; request.values = values; return this; },
+        update(values) { request.action = 'update'; request.values = values; return this; },
+        delete() { request.action = 'delete'; return this; },
+        abortSignal(signal) { request.signal = signal; return this; },
+        single() { return this; }, maybeSingle() { return this; },
+        then(resolve, reject) { if (!sent) { sent = true; pending.push({ ...request, ...d }); } return d.promise.then(resolve, reject); },
+      };
+    },
+    rpc(name, values) { return this.from("rpc:" + name).update(values); },
+    channel() { return { on() { return this; }, subscribe() { return this; } }; },
+    removeChannel() { return Promise.resolve(); },
+  };
+  return { pending, supabase };
+}
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const savedRow = (recipe_id, times_cooked = 0) => ({ id: 'saved-' + recipe_id, recipe_id, notes: '', rating: null, times_cooked, saved_at: '2026-01-01T00:00:00Z' });
+async function savedHarness() {
+  const h = harness(), db = databaseMock(), notices = [];
+  let user = { id: 'A', user_metadata: {} };
+  const toast = value => notices.push(value);
+  const { useSavedRecipes } = await load('src/hooks/useSavedRecipes.ts', {
+    react: h.react, '@/contexts/AuthContext': { useAuth: () => ({ user }) },
+    '@/hooks/use-toast': { useToast: () => ({ toast }) },
+    '@/integrations/supabase/client': { supabase: db.supabase },
+    '@/utils/errorHandling': await load('src/utils/errorHandling.ts'),
+  });
+  return { h, db, notices, render: () => h.render(useSavedRecipes), account: id => { user = id ? { id, user_metadata: {} } : null; } };
+}
+test('saved recipe updates cancel older reads and require a confirmed row', async () => {
+  const { h, db, notices, render } = await savedHarness();
+  try {
+    const initial = render(); await tick();
+    const update = initial.updateRecipeNotes('soup', 'new'); await tick();
+    assert.equal(db.pending[0].signal.aborted, true);
+    assert.equal(db.pending[1].action, 'update');
+    db.pending[1].resolve({ data: null, error: null });
+    assert.equal((await update).success, false); await tick();
+    assert.equal(notices.some(n => n.variant === 'destructive'), true);
+    db.pending[0].resolve({ data: [savedRow('stale')], error: null }); await tick();
+    db.pending[2].resolve({ data: [savedRow('fresh')], error: null }); await tick();
+    assert.deepEqual(render().savedRecipes.map(r => r.recipe_id), ['fresh']);
+  } finally { h.unmount(); }
+});
+test('saved recipe writes and stale handlers cannot cross an A-B-A account switch', async () => {
+  const { h, db, notices, render, account } = await savedHarness();
+  try {
+    const old = render(); await tick();
+    db.pending[0].resolve({ data: [], error: null }); await tick();
+    const save = old.saveRecipe('soup'); await tick();
+    assert.equal(db.pending[1].filters.user_id ?? db.pending[1].values.user_id, 'A');
+    account('B'); render(); await tick();
+    account('A'); render(); await tick();
+    assert.equal(db.pending[1].signal.aborted, true);
+    db.pending[1].resolve({ data: savedRow('soup'), error: null });
+    assert.equal((await save).success, false);
+    const count = db.pending.length;
+    assert.equal((await old.saveRecipe('old')).success, false); await tick();
+    assert.equal(db.pending.length, count);
+    db.pending[2].resolve({ data: [savedRow('B-private')], error: null });
+    db.pending[3].resolve({ data: [savedRow('A-current')], error: null }); await tick();
+    assert.deepEqual(render().savedRecipes.map(r => r.recipe_id), ['A-current']);
+    assert.equal(notices.length, 0);
+  } finally { h.unmount(); }
+});
+test('cook count retries only a definite revision conflict and uses a fresh count', async () => {
+  const { h, db, render } = await savedHarness();
+  try {
+    const api = render(); await tick();
+    db.pending[0].resolve({ data: [savedRow('soup', 2)], error: null }); await tick();
+    const increment = api.incrementTimesCooked('soup'); await tick();
+    db.pending[1].resolve({ data: savedRow('soup', 2), error: null }); await tick();
+    assert.equal(db.pending[2].filters.times_cooked, 2);
+    assert.equal(db.pending[2].values.times_cooked, 3);
+    db.pending[2].resolve({ data: null, error: null }); await tick();
+    db.pending[3].resolve({ data: savedRow('soup', 3), error: null }); await tick();
+    assert.equal(db.pending[4].filters.times_cooked, 3);
+    assert.equal(db.pending[4].values.times_cooked, 4);
+    db.pending[4].resolve({ data: savedRow('soup', 4), error: null });
+    assert.equal((await increment).success, true); await tick();
+    db.pending[5].resolve({ data: [savedRow('soup', 4)], error: null }); await tick();
+    const second = api.incrementTimesCooked('soup'); await tick();
+    db.pending[6].resolve({ data: savedRow('soup', 4), error: null }); await tick();
+    db.pending[7].resolve({ data: null, error: { message: 'Failed to fetch' } });
+    assert.equal((await second).success, false); await tick();
+    assert.equal(db.pending[8].action, 'select'); // Reconciliation, not another increment.
+    db.pending[8].resolve({ data: [savedRow('soup', 5)], error: null }); await tick();
+    assert.equal(db.pending.length, 9);
+  } finally { h.unmount(); }
+});
+const groceryRow = (id, version = 1, items = [{ id: 1, item: 'onion', checked: false }]) => ({ id, version, items, updated_at: '2026-01-01T00:00:00Z' });
+async function groceryHarness() {
+  const h = harness(), db = databaseMock(), notices = [];
+  let user = { id: 'A' };
+  const toast = n => notices.push(n);
+  const { useShoppingList, decodeShoppingItems } = await load('src/hooks/useShoppingList.ts', {
+    react: h.react, '@/contexts/AuthContext': { useAuth: () => ({ user }) },
+    '@/hooks/use-toast': { useToast: () => ({ toast }) }, '@/integrations/supabase/client': { supabase: db.supabase },
+    '@/utils/shoppingListUtils': await load('src/utils/shoppingListUtils.ts', { '@/utils/recipeHelpers': helpers }),
+  });
+  return { h, db, notices, decodeShoppingItems, render: () => h.render(useShoppingList), account: id => { user = id ? { id } : null; } };
+}
+test('shopping list refuses malformed stored entries and duplicate IDs without overwriting them', async () => {
+  const { h, db, render, decodeShoppingItems } = await groceryHarness();
+  try {
+    const row = groceryRow('list');
+    for (const items of [null, {}, [null], [{ id: 1, item: 'onion', checked: 'false' }], [...row.items, ...row.items], [{ ...row.items[0], recipes: [1] }]]) assert.equal(decodeShoppingItems(items), null);
+    render(); await tick();
+    db.pending[0].resolve({ data: [groceryRow('list', 1, { malformed: true })], error: null }); await tick();
+    assert.equal(render().syncError, 'error');
+    render().addItems([{ item: 'milk' }]); await tick();
+    assert.equal(db.pending.length, 1);
+  } finally { h.unmount(); }
+});
+test('force sync preserves the last confirmed shopping list and rejects edits during refresh', async () => {
+  const { h, db, render } = await groceryHarness();
+  try {
+    render(); await tick();
+    db.pending[0].resolve({ data: [groceryRow('list')], error: null }); await tick();
+    const api = render(); const refresh = api.forceSync(); await tick();
+    api.clearAll(); await api.forceSync();
+    assert.equal(db.pending.length, 2);
+    assert.equal(render().shoppingList[0].item, 'onion');
+    db.pending[1].resolve({ data: null, error: { message: 'Failed to fetch' } }); await refresh;
+    assert.equal(render().syncError, 'error');
+    assert.equal(render().shoppingList[0].item, 'onion');
+  } finally { h.unmount(); }
+});
+test('shopping replacement and append require a confirmed version and never write after switching accounts', async () => {
+  const { h, db, render, account } = await groceryHarness();
+  try {
+    render(); await tick();
+    db.pending[0].resolve({ data: [groceryRow('list-A', 7)], error: null }); await tick();
+    const old = render();
+    const replace = old.replaceList([]); await tick();
+    assert.equal(db.pending[1].filters.version, 7);
+    db.pending[1].resolve({ data: null, error: null }); await replace;
+    assert.equal(render().syncError, 'conflict');
+    assert.equal(render().shoppingList.length, 1);
+    const refresh = render().forceSync(); await tick();
+    db.pending[2].resolve({ data: [groceryRow('list-A', 8)], error: null }); await refresh;
+    const append = render().appendItems([{ item: 'milk' }]); await tick();
+    account('B'); render(); await tick();
+    account('A'); render(); await tick();
+    assert.equal(db.pending[3].signal.aborted, true);
+    db.pending[3].resolve({ data: groceryRow('list-A', 8), error: null });
+    assert.equal(await append, false);
+    const count = db.pending.length;
+    old.clearAll(); assert.equal(await old.appendItems([{ item: 'bad' }]), false); await tick();
+    assert.equal(db.pending.length, count);
+    db.pending[4].resolve({ data: [groceryRow('list-B')], error: null });
+    db.pending[5].resolve({ data: [groceryRow('list-A', 9, [{ id: 2, item: 'fresh', checked: false }])], error: null }); await tick();
+    assert.equal(render().shoppingList[0].item, 'fresh');
+  } finally { h.unmount(); }
+});
+
+test('first shopping-list creation reconciles a confirmed concurrent unique conflict', async () => {
+  const { h, db, render } = await groceryHarness();
+  try {
+    render(); await tick(); db.pending[0].resolve({ data: [], error: null }); await tick();
+    assert.equal(db.pending[1].action, 'insert');
+    db.pending[1].resolve({ data: null, error: { code: '23505' } }); await tick();
+    assert.equal(db.pending[2].action, 'select'); assert.equal(db.pending[2].filters.user_id,'A');
+    db.pending[2].resolve({ data: [groceryRow('winning-list')], error: null }); await tick();
+    assert.equal(render().shoppingList[0].item,'onion'); assert.equal(render().syncError,null);
+    assert.equal(db.pending.length,3);
+  } finally { h.unmount(); }
+});
+test('append preserves unrelated completed groceries and confirms the server version', async () => {
+  const { h, db, render } = await groceryHarness();
+  try {
+    render(); await tick(); const initial = groceryRow('list', 1, [{ id: 1, item: 'onion', checked: true }]);
+    db.pending[0].resolve({ data: [initial], error: null }); await tick();
+    const add = render().appendItems([{ item: 'milk', amount: '1 cup' }]); await tick();
+    db.pending[1].resolve({ data: initial, error: null }); await tick();
+    const write = db.pending[2]; assert.equal(write.filters.version,1); assert.equal(write.filters.user_id,'A');
+    assert.deepEqual(write.values.items.map(r => [r.item,r.checked]),[['onion',true],['milk',false]]);
+    write.resolve({ data: groceryRow('list',2,write.values.items),error:null });
+    assert.equal(await add,true); assert.equal(render().shoppingList.length,2);
+  } finally { h.unmount(); }
+});
+test('meal completion invokes precisely one transactional RPC and never confirms a stale or zero-row response', async () => {
+  const h=harness(), db=databaseMock(), notices=[]; let user={id:'A'};
+  const { useMealPlan } = await load('src/hooks/useMealPlan.ts', {
+    react:h.react,'@/contexts/AuthContext':{useAuth:()=>({user})},'@/integrations/supabase/client':{supabase:db.supabase},'@/hooks/use-toast':{toast:n=>notices.push(n)},'@/utils/errorHandling':await load('src/utils/errorHandling.ts'),
+  });
+  const row = (id,owner) => ({ id,user_id:owner,recipe_id:'soup',scheduled_date:'2026-12-29',meal_type:'dinner',created_at:'2026-12-29T00:00:00Z' });
+  try {
+    const old=h.render(useMealPlan); await tick(); db.pending[0].resolve({data:[row('plan','A')],error:null}); await tick();
+    const fail=old.completeMealPlan('plan'); await tick(); assert.equal(db.pending[1].table,'rpc:complete_planned_meal');
+    assert.deepEqual(db.pending[1].values,{p_meal_plan_id:'plan'});
+    db.pending[1].resolve({data:false,error:null}); assert.equal(await fail,false); await tick();
+    db.pending[2].resolve({data:[row('plan','A')],error:null}); await tick(); assert.equal(h.render(useMealPlan).mealPlans.length,1);
+    const complete=old.completeMealPlan('plan'); await tick();
+    user={id:'B'}; assert.deepEqual(h.render(useMealPlan).mealPlans,[]); await tick();
+    user={id:'A'}; assert.deepEqual(h.render(useMealPlan).mealPlans,[]); await tick();
+    assert.equal(db.pending[3].signal.aborted,true); db.pending[3].resolve({data:true,error:null}); assert.equal(await complete,false);
+    const count=db.pending.length; assert.equal(await old.completeMealPlan('plan'),false); await tick(); assert.equal(db.pending.length,count);
+    db.pending[4].resolve({data:[row('B-private','B')],error:null}); db.pending[5].resolve({data:[row('current','A')],error:null}); await tick();
+    assert.equal(h.render(useMealPlan).mealPlans[0].id,'current'); assert.equal(notices.filter(n=>n.title==='Marked as cooked!').length,0);
+  } finally { h.unmount(); }
+});

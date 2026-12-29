@@ -1,396 +1,124 @@
-import { useState, useEffect, useRef, useCallback } from "react";
-import { useAuth } from "@/contexts/AuthContext";
-import { supabase } from "@/integrations/supabase/client";
-import { toast } from "@/hooks/use-toast";
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { useAuth } from '@/contexts/AuthContext';
+import { supabase } from '@/integrations/supabase/client';
+import { toast } from '@/hooks/use-toast';
+import { errorDetails } from '@/utils/errorHandling';
 
-export interface MealPlan {
-  id: string;
-  user_id: string;
-  recipe_id: string;
-  scheduled_date: string;
-  meal_type: string;
-  created_at: string;
-}
+export interface MealPlan { id: string; user_id: string; recipe_id: string; scheduled_date: string; meal_type: string; created_at: string }
+const FIELDS = 'id, user_id, recipe_id, scheduled_date, meal_type, created_at';
+const EMPTY: MealPlan[] = [];
+const scopeFor = (owner?: string) => ({ owner, life: null as object | null, rows: [] as MealPlan[], read: null as AbortController | null, write: null as AbortController | null });
+type Scope = ReturnType<typeof scopeFor>;
+const sorted = (rows: MealPlan[]) => [...rows].sort((a,b) => a.scheduled_date.localeCompare(b.scheduled_date) || a.id.localeCompare(b.id));
+const notConfirmed = () => new Error('Meal plan change not confirmed');
 
 export const useMealPlan = () => {
   const { user } = useAuth();
-  const [mealPlans, setMealPlans] = useState<MealPlan[]>([]);
-  const [loading, setLoading] = useState(true);
-  const fetchInProgressRef = useRef(false);
-
+  const owner = user?.id;
+  const scopeRef = useRef(scopeFor(owner));
+  if (scopeRef.current.owner !== owner) scopeRef.current = scopeFor(owner);
+  const scope = scopeRef.current;
+  const [state, setState] = useState<{ scope: Scope; rows: MealPlan[]; loading: boolean }>({ scope, rows: EMPTY, loading: Boolean(owner) });
+  const current = useCallback((life: object | null) => !!life && scopeRef.current === scope && scope.life === life, [scope]);
   const fetchMealPlans = useCallback(async () => {
-    // Prevent duplicate simultaneous requests
-    if (fetchInProgressRef.current) {
-      console.log('🔄 Meal plan fetch already in progress, skipping');
-      return;
-    }
-    if (!user) {
-      console.log('👤 No user, setting empty meal plans');
-      setMealPlans([]);
-      setLoading(false);
-      return;
-    }
-
+    const life = scope.life;
+    if (!current(life) || !owner || scope.write) return;
+    scope.read?.abort(); const controller = new AbortController(); scope.read = controller;
+    const stillCurrent = () => current(life) && scope.read === controller;
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    setState({ scope, rows: scope.rows, loading: true });
     try {
-      fetchInProgressRef.current = true;
-      setLoading(true);
-      console.log('📋 Fetching meal plans for user:', user.id);
-      
-      // Add 15-second timeout
-      const timeoutPromise = new Promise((_, reject) => 
-        setTimeout(() => reject(new Error('Request timed out')), 15000)
-      );
-
-      const queryPromise = supabase
-        .from('meal_plans')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('scheduled_date', { ascending: true });
-
-      const { data, error } = await Promise.race([queryPromise, timeoutPromise]) as any;
-
-      if (error) throw error;
-      console.log('✅ Meal plans fetched successfully:', data?.length || 0, 'plans');
-      setMealPlans(data || []);
-    } catch (error: any) {
-      console.error('Error fetching meal plans:', error);
-      toast({
-        title: 'Unable to load meal plans',
-        description: 'Your previous plans are unchanged. Please try refreshing.',
-        variant: 'destructive',
-      });
-    } finally {
-      fetchInProgressRef.current = false;
-      setLoading(false);
-      console.log('🏁 Meal plan fetch completed, loading set to false');
-    }
-  }, [user]);
-
+      const rows = new Map<string, MealPlan>();
+      const size = 200;
+      for (let offset = 0; ; offset += size) {
+        const { data, error } = await supabase.from('meal_plans').select(FIELDS).eq('user_id', owner).order('scheduled_date', { ascending: true }).order('id', { ascending: true }).range(offset, offset + size - 1).abortSignal(controller.signal);
+        if (!stillCurrent()) return;
+        if (error || controller.signal.aborted || !data) throw error || notConfirmed();
+        for (const row of data) { if (row.user_id !== owner) throw notConfirmed(); rows.set(row.id, row); }
+        if (data.length < size) break;
+      }
+      if (!stillCurrent()) return;
+      scope.rows = sorted([...rows.values()]);
+    } catch { if (stillCurrent()) toast({ title: 'Unable to load meal plans', description: 'Your previously confirmed plans are unchanged. Refresh to try again.', variant: 'destructive' }); }
+    finally { clearTimeout(timeout); if (stillCurrent()) { scope.read = null; setState({ scope, rows: scope.rows, loading: false }); } }
+  }, [scope, owner, current]);
   useEffect(() => {
-    fetchMealPlans();
-
-    if (user) {
-      const channel = supabase
-        .channel('meal_plans_changes')
-        .on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'meal_plans',
-            filter: `user_id=eq.${user.id}`,
-          },
-          () => {
-            fetchMealPlans();
-          }
-        )
-        .subscribe();
-
-      return () => {
-        supabase.removeChannel(channel);
-      };
-    }
-  }, [user, fetchMealPlans]);
-
-  const addMealPlan = async (recipeId: string, scheduledDate: string, mealType: string) => {
-    if (!user) {
-      toast({
-        title: "Sign in required",
-        description: "Please sign in to use meal planning",
-        variant: "destructive",
-      });
-      return false;
-    }
-
+    const life = {}; scope.life = life; scope.rows = [];
+    setState({ scope, rows: EMPTY, loading: Boolean(owner) });
+    if (owner) void fetchMealPlans();
+    const channel = owner ? supabase.channel('meal-plans-' + owner + '-' + crypto.randomUUID()).on('postgres_changes', { event: '*', schema: 'public', table: 'meal_plans', filter: 'user_id=eq.' + owner }, () => { if (current(life)) void fetchMealPlans(); }).subscribe() : null;
+    return () => { scope.life = null; scope.read?.abort(); scope.write?.abort(); scope.read = null; scope.write = null; if (channel) void supabase.removeChannel(channel); };
+  }, [scope, owner, current, fetchMealPlans]);
+  type Context = { owner: string; signal: AbortSignal; assertCurrent: () => void };
+  const mutate = useCallback(async (operation: (ctx: Context) => Promise<(rows: MealPlan[]) => MealPlan[]>, title: string) => {
+    const life = scope.life;
+    if (!current(life)) return false;
+    if (!owner) { toast({ title: 'Sign in required', description: 'Please sign in to use meal planning.', variant: 'destructive' }); return false; }
+    if (scope.write) { toast({ title: 'Meal plan is syncing', description: 'Wait for the current change to finish.' }); return false; }
+    scope.read?.abort(); scope.read = null;
+    const controller = new AbortController(); scope.write = controller;
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    const assertCurrent = () => { if (!current(life) || scope.write !== controller || controller.signal.aborted) throw notConfirmed(); };
     try {
-      // Check if this is an AI-generated recipe (starts with "ai-")
-      const isAiRecipe = recipeId.startsWith('ai-');
-      
-      // meal_plans.recipe_id is TEXT, so it can store both regular recipe IDs and AI recipe IDs
-      console.log('🔍 Looking up recipe for meal plan:', recipeId, isAiRecipe ? '(AI recipe)' : '(regular recipe)');
-      
-      let dbRecipeId: string | null = null;
-      
-      if (isAiRecipe) {
-        // For AI recipes, check generated_recipes table first
-        console.log('🔍 Checking generated_recipes table for AI recipe...');
-        const { data: generatedRecipe, error: generatedError } = await supabase
-          .from('generated_recipes')
-          .select('recipe_id, user_id')
-          .eq('recipe_id', recipeId)
-          .eq('user_id', user.id) // Ensure it belongs to the current user
-          .maybeSingle();
-
-        if (generatedError) {
-          console.error('❌ Generated recipe lookup error:', generatedError);
-          console.error('Error details:', JSON.stringify(generatedError, null, 2));
-        }
-
-        if (generatedRecipe?.recipe_id) {
-          // For AI recipes, use the recipe_id directly (it's already a string ID)
-          dbRecipeId = generatedRecipe.recipe_id;
-          console.log('✅ Found AI recipe in generated_recipes:', dbRecipeId);
-        } else {
-          // Do not create a plan until the saved recipe exists.
-          dbRecipeId = null;
-        }
-      } else {
-        // For regular recipes, check recipes table
-        // meal_plans.recipe_id is TEXT, so it can store either recipe_id (TEXT) or id (UUID)
-        console.log('🔍 Checking recipes table for regular recipe...');
-        
-        // Try by recipe_id (TEXT) first
-        let dbRecipe = null;
-        let lookupError = null;
-        
-        const { data: recipeByRecipeId, error: error1 } = await supabase
-          .from('recipes')
-          .select('id, recipe_id')
-          .eq('recipe_id', recipeId)
-          .maybeSingle();
-
-        if (!error1 && recipeByRecipeId) {
-          dbRecipe = recipeByRecipeId;
-          console.log('✅ Found recipe by recipe_id:', dbRecipe.recipe_id);
-        } else {
-          // Try by id (UUID) in case meal_plans.recipe_id stores the UUID
-          const { data: recipeById, error: error2 } = await supabase
-            .from('recipes')
-            .select('id, recipe_id')
-            .eq('id', recipeId)
-            .maybeSingle();
-
-          if (!error2 && recipeById) {
-            dbRecipe = recipeById;
-            console.log('✅ Found recipe by id (UUID):', dbRecipe.id);
-          } else {
-            lookupError = error2 || error1;
-            console.error('❌ Recipe lookup error:', lookupError);
-          }
-        }
-
-        if (dbRecipe) {
-          // Use recipe_id (TEXT) if available, otherwise use id (UUID)
-          // meal_plans.recipe_id is TEXT, so we store recipe_id (TEXT) when available
-          dbRecipeId = dbRecipe.recipe_id || dbRecipe.id;
-          console.log('✅ Using recipe ID for meal plan:', dbRecipeId);
-        } else {
-          // If not found in recipes table, try generated_recipes as fallback
-          // (in case it's an AI recipe without "ai-" prefix or was misclassified)
-          console.log('🔍 Recipe not found in recipes table, checking generated_recipes as fallback...');
-          const { data: generatedRecipe, error: generatedError } = await supabase
-            .from('generated_recipes')
-            .select('recipe_id, user_id')
-            .eq('recipe_id', recipeId)
-            .eq('user_id', user.id)
-            .maybeSingle();
-
-          if (generatedRecipe?.recipe_id) {
-            dbRecipeId = generatedRecipe.recipe_id;
-            console.log('✅ Found recipe in generated_recipes (fallback):', dbRecipeId);
-          } else {
-            console.log('⚠️ Recipe not found in either table');
-          }
-        }
+      assertCurrent(); const apply = await operation({ owner, signal: controller.signal, assertCurrent }); assertCurrent();
+      scope.rows = sorted(apply(scope.rows)); setState({ scope, rows: scope.rows, loading: false });
+      toast({ title }); return true;
+    } catch (error) {
+      if (current(life)) {
+        const code = errorDetails(error).code;
+        toast({ title: code === '23505' ? 'Already in meal plan' : 'Meal plan change could not be confirmed', description: 'Refresh your plan before trying again.', variant: 'destructive' });
       }
-
-      if (!dbRecipeId) {
-        console.error('❌ Recipe not found in any table:', recipeId);
-        console.error('User ID:', user.id);
-        console.error('Recipe type:', isAiRecipe ? 'AI-generated' : 'Regular');
-        toast({
-          title: 'Recipe not found',
-          description: isAiRecipe 
-            ? 'This AI recipe is not in the database yet. Please wait a moment and try again, or regenerate the recipe.'
-            : 'This recipe is not in the database. Please try saving it again or contact support.',
-          variant: 'destructive',
-        });
-        return false;
-      }
-
-      // Add 8-second timeout for insert
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Insert timed out')), 8000)
-      );
-
-      console.log('📝 Inserting meal plan:', {
-        user_id: user.id,
-        recipe_id: dbRecipeId,
-        scheduled_date: scheduledDate,
-        meal_type: mealType
-      });
-
-      const insertPromise = supabase
-        .from('meal_plans')
-        .insert({
-          user_id: user.id,
-          // Use the recipe ID found (TEXT from recipes table or string ID from generated_recipes)
-          recipe_id: dbRecipeId,
-          // Provide both fields to satisfy schemas that require `date`
-          date: scheduledDate,
-          scheduled_date: scheduledDate,
-          meal_type: mealType,
-        })
-        .select('id, user_id, recipe_id, scheduled_date, meal_type, created_at');
-
-      const { data: insertedData, error } = await Promise.race([insertPromise, timeoutPromise]) as any;
-
-      if (error) {
-        console.error('❌ Error adding meal plan:', error);
-        console.error('Error details:', JSON.stringify(error, null, 2));
-        console.error('Insert data attempted:', {
-          user_id: user.id,
-          recipe_id: dbRecipeId,
-          scheduled_date: scheduledDate,
-          meal_type: mealType
-        });
-        const msg = error?.message || 'Unknown error';
-        
-        // Provide more specific error messages
-        if (msg.includes('foreign key') || msg.includes('violates foreign key constraint')) {
-          console.error('❌ Foreign key constraint violation - recipe_id may not exist in referenced table');
-          toast({
-            title: "Couldn't add to meal plan",
-            description: "Recipe reference is invalid. Please try saving the recipe again first.",
-            variant: "destructive",
-          });
-        } else if (msg.includes('unique') || msg.includes('duplicate')) {
-          console.log('⚠️ Meal plan already exists for this recipe, date, and meal type');
-          toast({
-            title: "Already in meal plan",
-            description: "This recipe is already scheduled for this meal.",
-            variant: "destructive",
-          });
-        } else if (msg !== 'Insert timed out') {
-          toast({
-            title: "Couldn't add to meal plan",
-            description: msg,
-            variant: "destructive",
-          });
-        }
-        return false;
-      }
-
-      if (insertedData && insertedData.length > 0) {
-        const inserted = insertedData[0] as MealPlan;
-        setMealPlans(prev => [...prev.filter(plan => plan.id !== inserted.id), inserted].sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date)));
-      }
-
-      toast({
-        title: "Added to meal plan",
-        description: `Scheduled for ${mealType}`,
-        duration: 1000, // Auto-dismiss after 1 second
-      });
-      return true;
-    } catch (error: any) {
-      console.error('Error adding meal plan:', error);
-      toast({
-        title: "Couldn't confirm the meal plan update",
-        description: error.message === 'Insert timed out' ? 'Refresh your meal plan before retrying.' : 'Please try again.',
-        variant: 'destructive',
-      });
       return false;
-    }
-  };
-
-  const deleteMealPlan = async (id: string) => {
-    if (!user) return;
-    try {
-
-      // Add 8-second timeout for delete
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Delete timed out')), 8000)
-      );
-
-      const deletePromise = supabase
-        .from('meal_plans')
-        .delete()
-        .eq('id', id)
-        .eq('user_id', user.id);
-
-      const { error } = await Promise.race([deletePromise, timeoutPromise]) as any;
-
-      if (error) throw error;
-
-      setMealPlans(prev => prev.filter(plan => plan.id !== id));
-      toast({
-        title: "Success",
-        description: "Meal removed from plan",
-      });
-    } catch (error: any) {
-      console.error('Error deleting meal plan:', error);
-      void fetchMealPlans();
-      toast({
-        title: 'Unable to confirm removal',
-        description: 'Refresh your meal plan before trying again.',
-        variant: 'destructive',
-      });
-    }
-  };
-
-  const clearAllMealPlans = async (keepPastMeals: boolean = false) => {
-    if (!user) {
-      toast({
-        title: "Sign in required",
-        description: "Please sign in to clear meal plans",
-        variant: "destructive",
-      });
-      return false;
-    }
-
-    try {
-      // Add 8-second timeout for bulk delete
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Clear timed out')), 8000)
-      );
-
-      let query = supabase
-        .from('meal_plans')
-        .delete()
-        .eq('user_id', user.id);
-
-      const now = new Date();
-      const today = String(now.getFullYear()) + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
-      if (keepPastMeals) {
-        query = query.gte('scheduled_date', today);
+    } finally { clearTimeout(timeout); if (current(life) && scope.write === controller) { scope.write = null; void fetchMealPlans(); } }
+  }, [scope, owner, current, fetchMealPlans]);
+  const addMealPlan = useCallback((recipeId: string, scheduledDate: string, mealType: string) => mutate(async ({ owner, signal, assertCurrent }) => {
+    if (!recipeId.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(scheduledDate) || !mealType.trim()) throw notConfirmed();
+    let resolved: string | null = null;
+    if (!recipeId.startsWith('ai-')) {
+      const regular = await supabase.from('recipes').select('id, recipe_id').eq('recipe_id', recipeId).abortSignal(signal).maybeSingle(); assertCurrent();
+      if (regular.error) throw regular.error;
+      resolved = regular.data ? regular.data.recipe_id || regular.data.id : null;
+      if (!resolved && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(recipeId)) {
+        const byId = await supabase.from('recipes').select('id, recipe_id').eq('id', recipeId).abortSignal(signal).maybeSingle(); assertCurrent();
+        if (byId.error) throw byId.error;
+        resolved = byId.data ? byId.data.recipe_id || byId.data.id : null;
       }
-
-      const { error } = await Promise.race([query, timeoutPromise]) as any;
-
-      if (error) throw error;
-
-      // Update local state immediately
-      if (keepPastMeals) {
-        // Retain only meals before today, matching the server deletion.
-        setMealPlans(prev => prev.filter(plan => plan.scheduled_date < today));
-      } else {
-        // Clear all meal plans
-        setMealPlans([]);
-      }
-
-      toast({
-        title: "Success",
-        description: keepPastMeals ? "Future meals cleared" : "Meal plan cleared",
-      });
-      return true;
-    } catch (error: any) {
-      console.error('Error clearing meal plans:', error);
-      void fetchMealPlans();
-      toast({
-        title: 'Unable to confirm meal plan was cleared',
-        description: 'Refresh your plan before retrying.',
-        variant: 'destructive',
-      });
-      return false;
     }
-  };
-
-  return {
-    mealPlans,
-    loading,
-    addMealPlan,
-    deleteMealPlan,
-    clearAllMealPlans,
-    refreshMealPlans: fetchMealPlans,
-  };
+    if (!resolved) {
+      const generated = await supabase.from('generated_recipes').select('recipe_id, user_id').eq('recipe_id', recipeId).eq('user_id', owner).abortSignal(signal).maybeSingle(); assertCurrent();
+      if (generated.error) throw generated.error;
+      if (generated.data?.user_id === owner) resolved = generated.data.recipe_id;
+    }
+    if (!resolved) throw notConfirmed();
+    const { data, error } = await supabase.from('meal_plans').insert({ user_id: owner, recipe_id: resolved, date: scheduledDate, scheduled_date: scheduledDate, meal_type: mealType }).select(FIELDS).abortSignal(signal).single();
+    if (error) throw error;
+    if (!data || data.user_id !== owner || data.recipe_id !== resolved) throw notConfirmed();
+    return rows => [...rows.filter(row => row.id !== data.id), data];
+  }, 'Added to meal plan'), [mutate]);
+  const deleteMealPlan = useCallback((id: string) => mutate(async ({ owner, signal }) => {
+    const { data, error } = await supabase.from('meal_plans').delete().eq('id', id).eq('user_id', owner).select('id').abortSignal(signal).maybeSingle();
+    if (error) throw error;
+    if (data?.id !== id) throw notConfirmed();
+    return rows => rows.filter(row => row.id !== id);
+  }, 'Meal removed from plan'), [mutate]);
+  const completeMealPlan = useCallback((id: string) => mutate(async ({ signal }) => {
+    // The database removes the planned meal and increments its saved cook count
+    // in one transaction. A repeated request cannot increment the count twice.
+    const { data, error } = await supabase.rpc('complete_planned_meal', { p_meal_plan_id: id }).abortSignal(signal);
+    if (error) throw error;
+    if (data !== true) throw notConfirmed();
+    return rows => rows.filter(row => row.id !== id);
+  }, 'Marked as cooked!'), [mutate]);
+  const clearAllMealPlans = useCallback((keepPastMeals = false) => mutate(async ({ owner, signal }) => {
+    const now = new Date();
+    const today = String(now.getFullYear()) + '-' + String(now.getMonth()+1).padStart(2,'0') + '-' + String(now.getDate()).padStart(2,'0');
+    let query = supabase.from('meal_plans').delete().eq('user_id', owner);
+    if (keepPastMeals) query = query.gte('scheduled_date', today);
+    const { data, error } = await query.select('id').abortSignal(signal);
+    if (error || !Array.isArray(data)) throw error || notConfirmed();
+    // The returned rows identify what was actually removed. Reconciliation fetches the rest.
+    const deleted = new Set(data.map(row => row.id));
+    return rows => rows.filter(row => !deleted.has(row.id));
+  }, keepPastMeals ? 'Future meals cleared' : 'Meal plan cleared'), [mutate]);
+  return { mealPlans: state.scope === scope ? state.rows : EMPTY, loading: state.scope === scope ? state.loading : Boolean(owner), addMealPlan, deleteMealPlan, completeMealPlan, clearAllMealPlans, refreshMealPlans: fetchMealPlans };
 };

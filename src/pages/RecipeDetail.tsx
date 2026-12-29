@@ -247,6 +247,7 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
     if (!requireAuth('save notes')) return { success: false, message: 'Sign in required' };
 
     const result = await updateRecipeNotes(recipe.id, notes);
+    if (result.message === "Account changed") return result;
 
     if (result.success) {
       toast({
@@ -985,8 +986,8 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
           onOpenChange={setMealPlanDialogOpen}
           recipeName={recipe.name}
           onSave={async (date, mealType) => {
-            if (!requireAuth('add recipes to your meal plan')) return;
-            await addMealPlan(recipe.id, date, mealType);
+            if (!requireAuth('add recipes to your meal plan')) return false;
+            return addMealPlan(recipe.id, date, mealType);
           }}
         />
       </Suspense>

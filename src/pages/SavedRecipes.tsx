@@ -406,16 +406,8 @@ export const SavedRecipes = () => {
   };
 
   const handleMealPlanSave = async (date: string, mealType: string) => {
-    if (!selectedRecipeForMealPlan) return;
-    
-    try {
-      await addMealPlan(selectedRecipeForMealPlan.id, date, mealType);
-      toast.success(`${selectedRecipeForMealPlan.name} added to ${mealType} on ${date}`);
-      refreshMealPlans();
-    } catch (error) {
-      console.error('Error adding to meal plan:', error);
-      toast.error('Failed to add recipe to meal plan');
-    }
+    if (!selectedRecipeForMealPlan) return false;
+    return addMealPlan(selectedRecipeForMealPlan.id, date, mealType);
   };
 
   const getFilteredRecipes = (recipes: Recipe[]) => {

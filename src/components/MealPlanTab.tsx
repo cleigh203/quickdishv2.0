@@ -18,7 +18,6 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { useMealPlan } from "@/hooks/useMealPlan";
-import { useSavedRecipes } from "@/hooks/useSavedRecipes";
 import { useShoppingList } from "@/hooks/useShoppingList";
 import { useRecipes } from "@/contexts/RecipesContext";
 import { useGeneratedRecipes } from "@/hooks/useGeneratedRecipes";
@@ -96,7 +95,7 @@ export const MealPlanTab = () => {
   const location = useLocation();
   const { user } = useAuth();
   const { recipes: allRecipes } = useRecipes();
-  const { mealPlans, addMealPlan, deleteMealPlan, clearAllMealPlans, loading: mealPlansLoading, refreshMealPlans } = useMealPlan();
+  const { mealPlans, addMealPlan, deleteMealPlan, completeMealPlan, clearAllMealPlans, loading: mealPlansLoading, refreshMealPlans } = useMealPlan();
   const { allRecipes: recipeCatalog, isLoading: dinnerCatalogLoading } = useAllRecipes(Boolean(user));
   const [dinnerDraft, setDinnerDraft] = useState<DinnerPlanDraft[]>([]);
   const [savingDraft, setSavingDraft] = useState(false);
@@ -109,7 +108,6 @@ export const MealPlanTab = () => {
   const currentOwner = useRef(user?.id);
   currentOwner.current = user?.id;
   useEffect(() => { setDinnerDraft([]); setSavingDraft(false); setLoadingDraft(false); setPreferBudget(false); setUsePreferences(true); setDraftPantry([]); setAppliedPreferences([]); }, [user?.id]);
-  const { incrementTimesCooked } = useSavedRecipes();
   const { appendItems, loading: shoppingLoading, saving: shoppingSaving, syncError: shoppingSyncError, forceSync: refreshShoppingList } = useShoppingList();
   const [skipPantryMatches, setSkipPantryMatches] = useState(false);
   const [addingGroceries, setAddingGroceries] = useState(false);
@@ -285,25 +283,12 @@ export const MealPlanTab = () => {
     }
   };
 
-  const handleMarkAsCooked = async (recipeId: string, mealPlanId: string) => {
-    await incrementTimesCooked(recipeId);
-    await deleteMealPlan(mealPlanId);
-    // Page automatically refreshes when changes are made
-    toast({
-      title: "Success",
-      description: "Marked as cooked!",
-    });
+  const handleMarkAsCooked = async (mealPlanId: string) => {
+    await completeMealPlan(mealPlanId);
   };
 
   const handleDeleteMeal = async () => {
-    if (mealToDelete) {
-      await deleteMealPlan(mealToDelete.id);
-      toast({
-        title: "Success",
-        description: "Removed from meal plan",
-      });
-      setMealToDelete(null);
-    }
+    if (mealToDelete && await deleteMealPlan(mealToDelete.id)) setMealToDelete(null);
   };
 
   // Export upcoming meals to ICS
@@ -537,12 +522,7 @@ export const MealPlanTab = () => {
   };
 
   const handleClearAll = async () => {
-    await clearAllMealPlans(keepPastMeals);
-    // Page automatically refreshes when changes are made
-    toast({
-      title: "Success",
-      description: "Meal plan cleared",
-    });
+    if (!await clearAllMealPlans(keepPastMeals)) return;
     setShowClearDialog(false);
     setKeepPastMeals(true);
   };
@@ -816,7 +796,7 @@ export const MealPlanTab = () => {
                         className="p-0 h-auto text-primary"
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleMarkAsCooked(navigateId, meal.id);
+                          handleMarkAsCooked(meal.id);
                         }}
                       >
                         Mark as Cooked

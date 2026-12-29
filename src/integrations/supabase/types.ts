@@ -508,6 +508,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      complete_planned_meal: { Args: { p_meal_plan_id: string }; Returns: boolean }
       get_recipe_rating_stats: {
         Args: { recipe_id_param: string }
         Returns: {

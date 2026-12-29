@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 interface MealPlanDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSave: (date: string, mealType: string) => void;
+  onSave: (date: string, mealType: string) => Promise<boolean>;
   recipeName: string;
 }
 
@@ -24,13 +24,17 @@ export const MealPlanDialog = ({ open, onOpenChange, onSave, recipeName }: MealP
   const [scheduledDate, setScheduledDate] = useState(getLocalDateString());
   const [mealType, setMealType] = useState<string>('dinner');
 
-  const handleSave = () => {
-    onSave(scheduledDate, mealType);
-    onOpenChange(false);
+  const [saving, setSaving] = useState(false);
+  const handleSave = async () => {
+    if (saving || !scheduledDate) return;
+    setSaving(true);
+    try {
+      if (await onSave(scheduledDate, mealType)) onOpenChange(false);
+    } finally { setSaving(false); }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={next => { if (!saving) onOpenChange(next); }}>
       <DialogContent className="sm:max-w-md" aria-describedby="mealplan-desc">
         <DialogHeader>
           <DialogTitle>Plan this meal for...</DialogTitle>
@@ -65,11 +69,11 @@ export const MealPlanDialog = ({ open, onOpenChange, onSave, recipeName }: MealP
           </div>
         </div>
         <div className="flex gap-3 justify-end">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={handleSave} className="bg-primary hover:bg-primary/90">
-            Save
+          <Button disabled={saving || !scheduledDate} onClick={handleSave} className="bg-primary hover:bg-primary/90">
+            {saving ? 'Saving...' : 'Save'}
           </Button>
         </div>
       </DialogContent>

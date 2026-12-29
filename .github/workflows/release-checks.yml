@@ -25,6 +25,7 @@ jobs:
       - run: npm audit --audit-level=low
       - run: npm run typecheck
       - run: node --test tests/*.test.mjs
+      - run: bash tests/sql/run-ownership-fixture.sh
       - run: npm run build
       - run: npm run build:native
       - run: npx --no-install cap sync android

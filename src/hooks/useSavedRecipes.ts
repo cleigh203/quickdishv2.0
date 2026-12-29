@@ -1,540 +1,205 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
+import type { Database } from '@/integrations/supabase/types';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
-import { handleSupabaseError, retryOperation } from '@/utils/errorHandling';
+import { errorDetails, handleSupabaseError } from '@/utils/errorHandling';
 
-interface SavedRecipe {
-  id: string;
-  recipe_id: string;
-  notes: string | null;
-  rating: number | null;
-  times_cooked: number;
-  saved_at: string;
-}
-
-const EMPTY_SAVED_RECIPES: SavedRecipe[] = [];
+type SavedRecipe = Pick<Database['public']['Tables']['saved_recipes']['Row'], 'id' | 'recipe_id' | 'notes' | 'rating' | 'times_cooked' | 'saved_at'>;
+type RecipePatch = Pick<Database['public']['Tables']['saved_recipes']['Update'], 'notes' | 'rating'>;
+const FIELDS = 'id, recipe_id, notes, rating, times_cooked, saved_at';
+const EMPTY: SavedRecipe[] = [];
+const createScope = (owner: string | null) => ({
+  owner, lifecycle: null as object | null, rows: [] as SavedRecipe[],
+  read: null as AbortController | null,
+  writes: new Map<string, AbortController>(),
+  timer: null as ReturnType<typeof setTimeout> | null,
+});
+type Scope = ReturnType<typeof createScope>;
+type Snapshot = { scope: Scope; recipes: SavedRecipe[]; loading: boolean; error: string | null };
+type MutationResult = { success: boolean; message?: string };
+type MutationContext = { owner: string; signal: AbortSignal; assertCurrent: () => void };
+const accountChanged = (): MutationResult => ({ success: false, message: 'Account changed' });
 
 export const useSavedRecipes = () => {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [savedRecipeState, setSavedRecipes] = useState<SavedRecipe[]>([]);
   const userId = user?.id ?? null;
-  const activeUserRef = useRef<string | null>(userId);
-  activeUserRef.current = userId;
-  const generationRef = useRef(0);
-  const [savedOwner, setSavedOwner] = useState<string | null>(null);
-  const savedRecipes = userId && savedOwner === userId ? savedRecipeState : EMPTY_SAVED_RECIPES;
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const fetchInProgressRef = useState({ current: false })[0];
-  const saveInProgressRef = useState<{ current: Set<string> }>({ current: new Set() })[0];
-  const debounceTimerRef = useState<{ current: NodeJS.Timeout | null }>({ current: null })[0];
+  const displayName = user?.email?.split('@')[0] || null;
+  const scopeRef = useRef(createScope(userId));
+  if (scopeRef.current.owner !== userId) scopeRef.current = createScope(userId);
+  const scope = scopeRef.current;
+  const [state, setState] = useState<Snapshot>({ scope, recipes: EMPTY, loading: Boolean(userId), error: null });
+  const current = useCallback((lifecycle: object | null) => Boolean(lifecycle && scope.lifecycle === lifecycle && scopeRef.current === scope), [scope]);
 
-
-  // Reset account-scoped state on every identity change; never reuse a guest's
-  // initial fetch flag or display results from a previous account.
-  useEffect(() => {
-    generationRef.current += 1;
-    const generation = generationRef.current;
-    setSavedRecipes([]);
-    setSavedOwner(userId);
-    setError(null);
-    fetchInProgressRef.current = false;
-    saveInProgressRef.current.clear();
-    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-
-    if (!userId) {
-      setLoading(false);
-      return;
-    }
-
-    void fetchSavedRecipes();
-    const channel = supabase.channel(`saved-recipes-changes-${userId}`)
-      .on('postgres_changes', {
-        event: '*', schema: 'public', table: 'saved_recipes', filter: `user_id=eq.${userId}`
-      }, () => {
-        if (activeUserRef.current !== userId || generationRef.current !== generation) return;
-        if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = setTimeout(() => {
-          if (!fetchInProgressRef.current && saveInProgressRef.current.size === 0) void fetchSavedRecipes();
-        }, 500);
-      }).subscribe();
-
-    return () => {
-      generationRef.current += 1;
-      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-      void supabase.removeChannel(channel);
-    };
-  }, [userId]);
-
-  const loadFromLocalStorage = () => {
-    // COMMENTED OUT: No localStorage recipe storage - only database for logged-in users
-    /*
+  const fetchSavedRecipes = useCallback(async () => {
+    const lifecycle = scope.lifecycle;
+    if (!scope.owner || !current(lifecycle) || scope.writes.size) return;
+    scope.read?.abort();
+    const controller = new AbortController();
+    scope.read = controller;
+    const stillCurrent = () => current(lifecycle) && scope.read === controller;
+    const timer = setTimeout(() => controller.abort(), 10000);
+    setState(prev => ({ scope, recipes: scope.rows, loading: prev.scope !== scope || prev.loading, error: null }));
     try {
-      const saved = localStorage.getItem('favorites');
-      const favoriteIds: string[] = saved ? JSON.parse(saved) : [];
-      const recipes: SavedRecipe[] = favoriteIds.map(id => ({
-        id: `local-${id}`,
-        recipe_id: id,
-        notes: null,
-        rating: null,
-        times_cooked: 0,
-        saved_at: new Date().toISOString(),
-      }));
-      setSavedRecipes(recipes);
+      const rows = new Map<string, SavedRecipe>();
+      const pageSize = 200;
+      for (let offset = 0; ; offset += pageSize) {
+        const result = await supabase.from('saved_recipes').select(FIELDS)
+          .eq('user_id', scope.owner).order('saved_at', { ascending: false }).order('id', { ascending: true })
+          .range(offset, offset + pageSize - 1).abortSignal(controller.signal);
+        if (!stillCurrent()) return;
+        if (controller.signal.aborted) throw new Error('Request timed out');
+        if (result.error) throw result.error;
+        if (!Array.isArray(result.data)) throw new Error('Saved recipes could not be read');
+        const page = result.data;
+        for (const row of page) rows.set(row.recipe_id, row);
+        if (page.length < pageSize) break;
+      }
+      if (!stillCurrent()) return;
+      scope.rows = [...rows.values()];
+      setState({ scope, recipes: scope.rows, loading: false, error: null });
     } catch (error) {
-      console.error('Failed to load from localStorage:', error);
-      setSavedRecipes([]);
-    }
-    */
-    setSavedRecipes([]);
-  };
-
-  const fetchSavedRecipes = async () => {
-    if (!user || activeUserRef.current !== user.id || fetchInProgressRef.current) return;
-    const accountId = user.id;
-    const generation = generationRef.current;
-    const isCurrent = () => activeUserRef.current === accountId && generationRef.current === generation;
-
-    try {
-      fetchInProgressRef.current = true;
-      setLoading(true);
-      setError(null);
-      
-      // Longer timeout - 10 seconds (only for genuine issues)
-      const timeoutPromise = new Promise((_, reject) => 
-        setTimeout(() => reject(new Error('Request timed out')), 10000)
-      );
-
-      const fetchPromise = retryOperation(async () => {
-        const rows: SavedRecipe[] = [];
-        const pageSize = 200;
-        for (let offset = 0; ; offset += pageSize) {
-          const result = await supabase.from('saved_recipes')
-            .select('id, recipe_id, notes, rating, times_cooked, saved_at')
-            .eq('user_id', accountId)
-            .order('saved_at', { ascending: false }).order('id', { ascending: true })
-            .range(offset, offset + pageSize - 1);
-          if (result.error) throw result.error;
-          if (!isCurrent()) return [];
-          const page = (result.data || []) as SavedRecipe[];
-          rows.push(...page);
-          if (page.length < pageSize) return rows;
-        }
-      }, 2, 1000);
-
-      const data = await Promise.race([fetchPromise, timeoutPromise]) as SavedRecipe[];
-      if (!isCurrent()) return;
-
-      // COMMENTED OUT: No localStorage merging - only database storage
-      // Merge with any locally saved favorites (acts as a fallback if DB insert fails)
-      const merged: SavedRecipe[] = data || [];
-      /*
-      try {
-        const local = localStorage.getItem('favorites');
-        const localIds: string[] = local ? JSON.parse(local) : [];
-        const localEntries: SavedRecipe[] = localIds.map(id => ({
-          id: `local-${id}`,
-          recipe_id: id,
-          notes: null,
-          rating: null,
-          times_cooked: 0,
-          saved_at: new Date().toISOString(),
-        }));
-        const seen = new Set(merged.map(r => r.recipe_id));
-        for (const entry of localEntries) {
-          if (!seen.has(entry.recipe_id)) {
-            merged.push(entry);
-            seen.add(entry.recipe_id);
-          }
-        }
-      } catch {}
-      */
-
-      setSavedRecipes(merged);
-      setError(null); // Clear any previous errors on success
-    } catch (err: any) {
-      if (!isCurrent()) return;
-      console.error('Error fetching saved recipes:', err);
-      
-      if (err.message === 'Request timed out') {
-        setError('Saved recipes could not load. Please refresh to try again.');
-      } else {
-        const errorInfo = handleSupabaseError(err);
-        setError(errorInfo.description);
-      }
+      if (!stillCurrent()) return;
+      setState({ scope, recipes: scope.rows, loading: false, error: controller.signal.aborted ? 'Saved recipes could not load. Please refresh to try again.' : handleSupabaseError(error).description });
     } finally {
-      if (isCurrent()) {
-        setLoading(false);
-        fetchInProgressRef.current = false;
-      }
+      clearTimeout(timer);
+      if (scope.read === controller) scope.read = null;
     }
-  };
+  }, [scope, current]);
 
-  const saveRecipe = async (recipeId: string) => {
-    if (!user) {
-      toast({
-        title: "Sign in required",
-        description: "Please sign in to save recipes",
-        variant: "destructive",
-      });
-      return { success: false, message: 'Authentication required' };
+  useEffect(() => {
+    const lifecycle = {};
+    scope.lifecycle = lifecycle;
+    scope.rows = [];
+    setState({ scope, recipes: EMPTY, loading: Boolean(scope.owner), error: null });
+    let channel: ReturnType<typeof supabase.channel> | undefined;
+    if (scope.owner) {
+      void fetchSavedRecipes();
+      channel = supabase.channel('saved-recipes-' + scope.owner + '-' + crypto.randomUUID())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'saved_recipes', filter: 'user_id=eq.' + scope.owner }, () => {
+          if (!current(lifecycle)) return;
+          if (scope.timer) clearTimeout(scope.timer);
+          scope.timer = setTimeout(() => { if (current(lifecycle)) void fetchSavedRecipes(); }, 300);
+        }).subscribe();
     }
+    return () => {
+      scope.lifecycle = null;
+      scope.read?.abort(); scope.read = null;
+      for (const controller of scope.writes.values()) controller.abort();
+      scope.writes.clear();
+      if (scope.timer) clearTimeout(scope.timer);
+      if (channel) void supabase.removeChannel(channel);
+    };
+  }, [scope, current, fetchSavedRecipes]);
 
-    const accountId = user.id;
-    const generation = generationRef.current;
-    const isCurrent = () => activeUserRef.current === accountId && generationRef.current === generation;
-    if (!isCurrent()) return { success: false, message: 'Account changed' };
-
-    // Prevent duplicate save attempts
-    if (saveInProgressRef.current.has(recipeId)) {
-      return { success: false, message: 'Save in progress' };
-    }
-
+  // Invalidate reads before writes and reconcile from the server after all writes settle.
+  const mutate = useCallback(async (recipeId: string, operation: (ctx: MutationContext) => Promise<SavedRecipe | null>, successTitle?: string): Promise<MutationResult> => {
+    const lifecycle = scope.lifecycle;
+    if (!scope.owner) return { success: false, message: 'Authentication required' };
+    if (!current(lifecycle)) return accountChanged();
+    if (typeof recipeId !== 'string' || !recipeId.trim()) return { success: false, message: 'Invalid recipe' };
+    if (scope.writes.has(recipeId)) return { success: false, message: 'Operation in progress' };
+    const owner = scope.owner;
+    const controller = new AbortController();
+    scope.writes.set(recipeId, controller);
+    scope.read?.abort(); scope.read = null;
+    const timer = setTimeout(() => controller.abort(), 10000);
+    const assertCurrent = () => {
+      if (!current(lifecycle) || scope.writes.get(recipeId) !== controller || controller.signal.aborted) throw new Error('Operation no longer current');
+    };
     try {
-      // Check if already saved
-      const existing = savedRecipes.find(r => r.recipe_id === recipeId);
-      if (existing) {
-        toast({
-          title: "Already saved",
-          description: "This recipe is already in your favorites",
-        });
-        return { success: false, message: 'Already saved' };
-      }
-
-      saveInProgressRef.current.add(recipeId);
-
-      // Ensure user profile exists before saving (fixes foreign key constraint error)
-      try {
-        const { data: existingProfile, error: profileError } = await supabase
-          .from('profiles')
-          .select('id')
-          .eq('id', user.id)
-          .single();
-
-        if (profileError && (profileError.code === 'PGRST116' || profileError.message?.includes('No rows returned'))) {
-          // Profile doesn't exist - create it
-          const { error: createError } = await supabase
-            .from('profiles')
-            .insert({
-              id: user.id,
-              display_name: user.email?.split('@')[0] || null,
-              pantry_items: [],
-              has_completed_onboarding: false,
-            });
-
-          if (createError && createError.code !== '23505') {
-            // Ignore duplicate key errors (race condition)
-            throw createError;
-          }
-        }
-      } catch (profileErr: any) {
-        // Log but don't fail - profile might be created by trigger
-        if (import.meta.env.DEV) {
-          console.log('Profile check/creation:', profileErr);
-        }
-      }
-
-      if (!isCurrent()) return { success: false, message: 'Account changed' };
-
-      // Optimistically update local state immediately
-      const newRecipe: SavedRecipe = {
-        id: `temp-${recipeId}`,
-        recipe_id: recipeId,
-        notes: null,
-        rating: null,
-        times_cooked: 0,
-        saved_at: new Date().toISOString(),
-      };
-      setSavedRecipes(prev => [newRecipe, ...prev]);
-
-      // Add 8-second timeout for insert
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Save timed out')), 8000)
-      );
-
-      const insertPromise = retryOperation(async () => {
-        const result = await supabase
-          .from('saved_recipes')
-          .insert({
-            user_id: user.id,
-            recipe_id: recipeId,
-          });
-        
-        if (result.error) throw result.error;
-        return result;
-      });
-
-      await Promise.race([insertPromise, timeoutPromise]);
-      if (isCurrent()) {
-        toast({ title: "Saved!", description: "Recipe added to favorites" });
-        void fetchSavedRecipes();
-      }
-
-      // COMMENTED OUT: No localStorage mirroring - only database storage
-      // Mirror to localStorage as a safety net (does not affect server truth)
-      /*
-      try {
-        const saved = localStorage.getItem('favorites');
-        const favorites: string[] = saved ? JSON.parse(saved) : [];
-        if (!favorites.includes(recipeId)) {
-          favorites.push(recipeId);
-          localStorage.setItem('favorites', JSON.stringify(favorites));
-        }
-      } catch {}
-      */
-
-      // Realtime subscription will update with actual DB data
-      
+      assertCurrent();
+      const row = await operation({ owner, signal: controller.signal, assertCurrent });
+      assertCurrent();
+      scope.rows = row
+        ? [row, ...scope.rows.filter(r => r.recipe_id !== recipeId)].sort((a, b) => b.saved_at.localeCompare(a.saved_at) || a.id.localeCompare(b.id))
+        : scope.rows.filter(r => r.recipe_id !== recipeId);
+      setState({ scope, recipes: scope.rows, loading: false, error: null });
+      if (successTitle) toast({ title: successTitle });
       return { success: true };
-    } catch (error: any) {
-      if (!isCurrent()) return { success: false, message: 'Account changed' };
-      console.error('Failed to save recipe:', error);
-      
-      // Rollback optimistic update on error
-      setSavedRecipes(prev => prev.filter(r => r.recipe_id !== recipeId));
-      
-      // Always tell the user when a save could not be confirmed.
-      if (error.message === 'Save timed out') {
-        toast({ title: 'Save not confirmed', description: 'Refresh your saved recipes before trying again.', variant: 'destructive' });
-        void fetchSavedRecipes();
-      } else {
-        // Show more specific error messages
-        let errorMessage = "Try again?";
-        if (error.code === '23505') {
-          // Unique constraint violation - already saved
-          errorMessage = "This recipe is already in your favorites";
-        } else if (error.code === '23503') {
-          // Foreign key constraint - profile doesn't exist
-          errorMessage = "Please refresh the page and try again";
-        } else if (error.code === '42501') {
-          // Permission denied (RLS)
-          errorMessage = "Permission denied. Please refresh and try again.";
-        } else if (error.message) {
-          errorMessage = error.message;
-        }
-        
-        toast({
-          title: "Couldn't save recipe",
-          description: errorMessage,
-          variant: "destructive",
-        });
-      }
-      return { success: false, message: error.message || 'Failed to save' };
+    } catch (error) {
+      if (!current(lifecycle)) return accountChanged();
+      const details = errorDetails(error);
+      const message = controller.signal.aborted || details.code === 'PGRST116' || details.message === 'Mutation not confirmed'
+        ? 'Change could not be confirmed. Refresh favorites and try again.'
+        : details.code === '23505' ? 'This recipe is already in your favorites.' : handleSupabaseError(error).description;
+      toast({ title: 'Could not confirm change', description: message, variant: 'destructive' });
+      return { success: false, message };
     } finally {
-      if (isCurrent()) saveInProgressRef.current.delete(recipeId);
-    }
-  };
-
-  const unsaveRecipe = async (recipeId: string) => {
-    if (!user) {
-      // COMMENTED OUT: No localStorage for guests - require authentication
-      // Guest mode - use localStorage
-      /*
-      try {
-        const saved = localStorage.getItem('favorites');
-        const favorites: string[] = saved ? JSON.parse(saved) : [];
-        const updated = favorites.filter(id => id !== recipeId);
-        localStorage.setItem('favorites', JSON.stringify(updated));
-        loadFromLocalStorage();
-        return { success: true };
-      } catch (error) {
-        console.error('Failed to remove from localStorage:', error);
-        return { success: false, message: 'Failed to remove' };
+      clearTimeout(timer);
+      if (current(lifecycle) && scope.writes.get(recipeId) === controller) {
+        scope.writes.delete(recipeId);
+        if (!scope.writes.size) void fetchSavedRecipes();
       }
-      */
-      return { success: false, message: 'Authentication required' };
     }
+  }, [scope, current, fetchSavedRecipes, toast]);
 
-    const accountId = user.id;
-    const generation = generationRef.current;
-    const isCurrent = () => activeUserRef.current === accountId && generationRef.current === generation;
-    if (!isCurrent()) return { success: false, message: 'Account changed' };
-
-    // Prevent duplicate unsave attempts
-    if (saveInProgressRef.current.has(recipeId)) {
-      return { success: false, message: 'Operation in progress' };
-    }
-
-    // Store previous state for rollback
-    const previousRecipe = savedRecipes.find(r => r.recipe_id === recipeId);
-    // COMMENTED OUT: No localStorage rollback - only database storage
-    // Store previous localStorage for rollback (logged-in users mirror favorites for resilience)
-    /*
-    const previousLocalFavorites = (() => {
-      try {
-        const saved = localStorage.getItem('favorites');
-        return saved ? JSON.parse(saved) as string[] : [];
-      } catch {
-        return [] as string[];
+  const saveRecipe = useCallback(async (recipeId: string) => {
+    if (!scope.owner && current(scope.lifecycle)) toast({ title: 'Sign in required', description: 'Please sign in to save recipes.', variant: 'destructive' });
+    return mutate(recipeId, async ({ owner, signal, assertCurrent }) => {
+      const insert = () => supabase.from('saved_recipes').insert({ user_id: owner, recipe_id: recipeId }).select(FIELDS).abortSignal(signal).single();
+      let result = await insert();
+      assertCurrent();
+      // Repair only a confirmed missing profile, never retry an ambiguous write.
+      if (result.error?.code === '23503') {
+        const profile = await supabase.from('profiles').select('id').eq('id', owner).abortSignal(signal).maybeSingle();
+        assertCurrent();
+        if (profile.error) throw profile.error;
+        if (profile.data) throw result.error;
+        const created = await supabase.from('profiles').insert({ id: owner, display_name: displayName, pantry_items: [], has_completed_onboarding: false }).abortSignal(signal);
+        assertCurrent();
+        if (created.error && created.error.code !== '23505') throw created.error;
+        result = await insert();
       }
-    })();
-    */
+      if (result.error) throw result.error;
+      if (!result.data || result.data.recipe_id !== recipeId) throw new Error('Mutation not confirmed');
+      return result.data;
+    }, 'Recipe saved to favorites');
+  }, [scope, current, displayName, mutate, toast]);
 
-    try {
-      saveInProgressRef.current.add(recipeId);
+  const unsaveRecipe = useCallback((recipeId: string) => mutate(recipeId, async ({ owner, signal }) => {
+    const { data, error } = await supabase.from('saved_recipes').delete().eq('user_id', owner).eq('recipe_id', recipeId).select('id').abortSignal(signal).maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error('Mutation not confirmed');
+    return null;
+  }, 'Recipe removed from favorites'), [mutate]);
 
-      // Optimistically remove from local state immediately
-      setSavedRecipes(prev => prev.filter(r => r.recipe_id !== recipeId));
+  const update = useCallback((recipeId: string, patch: RecipePatch) => mutate(recipeId, async ({ owner, signal }) => {
+    const { data, error } = await supabase.from('saved_recipes').update(patch).eq('user_id', owner).eq('recipe_id', recipeId).select(FIELDS).abortSignal(signal).maybeSingle();
+    if (error) throw error;
+    if (!data || data.recipe_id !== recipeId) throw new Error('Mutation not confirmed');
+    return data;
+  }), [mutate]);
+  const updateRecipeNotes = useCallback((recipeId: string, notes: string) => update(recipeId, { notes }), [update]);
+  const updateRecipeRating = useCallback((recipeId: string, rating: number) => {
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) return Promise.resolve({ success: false, message: 'Choose a rating from 1 to 5.' });
+    return update(recipeId, { rating });
+  }, [update]);
 
-      // COMMENTED OUT: No localStorage mirroring - only database storage
-      // Also remove from localStorage mirror immediately so it isn't merged back on refetch
-      /*
-      try {
-        const saved = localStorage.getItem('favorites');
-        const favorites: string[] = saved ? JSON.parse(saved) : [];
-        const updated = favorites.filter(id => id !== recipeId);
-        localStorage.setItem('favorites', JSON.stringify(updated));
-      } catch {}
-      */
-
-      // Add 8-second timeout for delete
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Delete timed out')), 8000)
-      );
-
-      const deletePromise = retryOperation(async () => {
-        const result = await supabase
-          .from('saved_recipes')
-          .delete()
-          .eq('user_id', user.id)
-          .eq('recipe_id', recipeId);
-        
-        if (result.error) throw result.error;
-        return result;
-      });
-
-      await Promise.race([deletePromise, timeoutPromise]);
-      if (isCurrent()) {
-        toast({ title: "Removed", description: "Recipe removed from favorites" });
-        void fetchSavedRecipes();
-      }
-
-      // Realtime subscription will confirm the deletion
-      
-      return { success: true };
-    } catch (err: any) {
-      if (!isCurrent()) return { success: false, message: 'Account changed' };
-      console.error('Error removing recipe:', err);
-      
-      // Rollback optimistic update on error
-      setSavedRecipes(prev => previousRecipe && !prev.some(r => r.recipe_id === previousRecipe.recipe_id) ? [previousRecipe, ...prev] : prev);
-      // COMMENTED OUT: No localStorage rollback - only database storage
-      // Rollback localStorage mirror if we changed it
-      /*
-      try {
-        localStorage.setItem('favorites', JSON.stringify(previousLocalFavorites));
-      } catch {}
-      */
-      
-      const errorInfo = handleSupabaseError(err);
-      if (err.message === 'Delete timed out') {
-        toast({ title: 'Removal not confirmed', description: 'Refresh your saved recipes before trying again.', variant: 'destructive' });
-        void fetchSavedRecipes();
-      } else {
-        toast({
-          title: errorInfo.title,
-          description: errorInfo.description,
-          variant: "destructive",
-        });
-      }
-      return { success: false, message: errorInfo.description };
-    } finally {
-      if (isCurrent()) saveInProgressRef.current.delete(recipeId);
+  // Compare-and-swap prevents lost counts from concurrent devices. Retry only a confirmed
+  // zero-row conflict, never an ambiguous network/write failure.
+  const incrementTimesCooked = useCallback((recipeId: string) => mutate(recipeId, async ({ owner, signal, assertCurrent }) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      assertCurrent();
+      const read = await supabase.from('saved_recipes').select(FIELDS).eq('user_id', owner).eq('recipe_id', recipeId).abortSignal(signal).maybeSingle();
+      assertCurrent();
+      if (read.error) throw read.error;
+      if (!read.data || !Number.isSafeInteger(read.data.times_cooked) || read.data.times_cooked < 0) throw new Error('Mutation not confirmed');
+      const previous = read.data.times_cooked;
+      const write = await supabase.from('saved_recipes').update({ times_cooked: previous + 1 })
+        .eq('user_id', owner).eq('recipe_id', recipeId).eq('times_cooked', previous).select(FIELDS).abortSignal(signal).maybeSingle();
+      if (write.error) throw write.error;
+      if (write.data?.recipe_id === recipeId) return write.data;
+      if (write.data) throw new Error('Mutation not confirmed');
     }
-  };
+    throw new Error('Mutation not confirmed');
+  }), [mutate]);
 
-  const isSaved = (recipeId: string): boolean => {
-    return savedRecipes.some(r => r.recipe_id === recipeId);
-  };
-
-  const updateRecipeNotes = async (recipeId: string, notes: string) => {
-    if (!user) {
-      toast({
-        title: "Sign in required",
-        description: "Please sign in to save notes",
-        variant: "destructive",
-      });
-      return { success: false, message: 'Must be logged in' };
-    }
-
-    try {
-      const { error } = await retryOperation(async () => {
-        const result = await supabase
-          .from('saved_recipes')
-          .update({ notes })
-          .eq('user_id', user.id)
-          .eq('recipe_id', recipeId);
-        
-        if (result.error) throw result.error;
-        return result;
-      });
-
-      if (error) throw error;
-
-      await fetchSavedRecipes();
-      return { success: true };
-    } catch (err: any) {
-      console.error('Error updating notes:', err);
-      const errorInfo = handleSupabaseError(err);
-      return { success: false, message: errorInfo.description };
-    }
-  };
-
-  const updateRecipeRating = async (recipeId: string, rating: number) => {
-    if (!user) return { success: false, message: 'Must be logged in' };
-
-    try {
-      const { error } = await supabase
-        .from('saved_recipes')
-        .update({ rating })
-        .eq('user_id', user.id)
-        .eq('recipe_id', recipeId);
-
-      if (error) throw error;
-
-      await fetchSavedRecipes();
-      return { success: true };
-    } catch (err: any) {
-      console.error('Error updating rating:', err);
-      return { success: false, message: err.message };
-    }
-  };
-
-  const incrementTimesCooked = async (recipeId: string) => {
-    if (!user) return { success: false, message: 'Must be logged in' };
-
-    try {
-      const saved = savedRecipes.find(r => r.recipe_id === recipeId);
-      if (!saved) return { success: false, message: 'Recipe not saved' };
-
-      const { error } = await supabase
-        .from('saved_recipes')
-        .update({ times_cooked: (saved.times_cooked || 0) + 1 })
-        .eq('user_id', user.id)
-        .eq('recipe_id', recipeId);
-
-      if (error) throw error;
-
-      await fetchSavedRecipes();
-      return { success: true };
-    } catch (err: any) {
-      console.error('Error incrementing times cooked:', err);
-      return { success: false, message: err.message };
-    }
-  };
-
+  const savedRecipes = state.scope === scope ? state.recipes : EMPTY;
   return {
-    savedRecipes,
-    loading,
-    error,
-    saveRecipe,
-    unsaveRecipe,
-    isSaved,
-    updateRecipeNotes,
-    updateRecipeRating,
-    incrementTimesCooked,
-    refetch: fetchSavedRecipes,
+    savedRecipes, loading: state.scope === scope ? state.loading : Boolean(userId), error: state.scope === scope ? state.error : null,
+    saveRecipe, unsaveRecipe, isSaved: (recipeId: string) => savedRecipes.some(r => r.recipe_id === recipeId),
+    updateRecipeNotes, updateRecipeRating, incrementTimesCooked, refetch: fetchSavedRecipes,
   };
 };
