@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { Loader2, Search, Star, Filter, Plus, X, Heart, ChefHat } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -14,13 +14,19 @@ import { BottomNav } from "@/components/BottomNav";
 import { useGeneratedRecipes } from "@/hooks/useGeneratedRecipes";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
+import { decodeGeneratedRecipe } from "@/lib/generatedRecipeSchema";
 
 const Favorites = () => {
   const { savedRecipes, loading } = useSavedRecipes();
   const { recipes: allRecipes } = useRecipes();
   const { generatedRecipes } = useGeneratedRecipes();
   const { user } = useAuth();
-  const [favoriteRecipes, setFavoriteRecipes] = useState<Recipe[]>([]);
+  const userId = user?.id ?? null;
+  const scopeRef = useRef({ owner: userId });
+  if (scopeRef.current.owner !== userId) scopeRef.current = { owner: userId };
+  const scope = scopeRef.current;
+  const [favorites, setFavorites] = useState<{ scope: typeof scope; recipes: Recipe[] }>({ scope, recipes: [] });
+  const favoriteRecipes = favorites.scope === scope ? favorites.recipes : [];
   const [searchQuery, setSearchQuery] = useState("");
   const location = useLocation();
   const navigate = useNavigate(); // For non-recipe navigation
@@ -28,6 +34,7 @@ const Favorites = () => {
   // Enable scroll restoration for this page
 
   useEffect(() => {
+    const controller = new AbortController();
     const resolveFavorites = async () => {
       // Map saved recipe IDs to actual recipe objects
       const genMap = new Map(generatedRecipes.map(r => [r.id, r]));
@@ -58,32 +65,15 @@ const Favorites = () => {
       const missingIds = savedRecipes.map(s => s.recipe_id).filter(id => !resolvedIds.has(id));
 
       let fetched: Recipe[] = [];
-      if (missingIds.length > 0 && user) {
+      if (missingIds.length > 0 && userId && !controller.signal.aborted) {
         try {
           const { data, error } = await supabase
             .from('generated_recipes')
             .select('*')
             .in('recipe_id', missingIds)
-            .eq('user_id', user.id);
+            .eq('user_id', userId).abortSignal(controller.signal);
           if (!error && Array.isArray(data)) {
-            fetched = data.map((record: any) => ({
-              id: record.recipe_id,
-              name: record.name,
-              description: record.description || '',
-              cookTime: record.cook_time || '',
-              prepTime: record.prep_time || '',
-              difficulty: record.difficulty || 'Medium',
-              servings: record.servings || 4,
-              ingredients: record.ingredients || [],
-              instructions: record.instructions || [],
-              cuisine: record.cuisine || '',
-              imageUrl: record.image_url || '',
-              image: record.image_url || '',
-              nutrition: record.nutrition || undefined,
-              tags: record.tags || [],
-              isAiGenerated: true,
-              generatedAt: record.created_at,
-            } as Recipe));
+            fetched = data.map(decodeGeneratedRecipe).filter((recipe): recipe is Recipe => recipe !== null);
           }
         } catch (e) {
           console.warn('Favorites fetch fallback failed', e);
@@ -98,7 +88,7 @@ const Favorites = () => {
 
       const stubs: Recipe[] = unresolvedIds.map((id) => ({
         id,
-        name: 'Saved AI Recipe',
+        name: 'Saved recipe unavailable',
         description: '',
         cookTime: '',
         prepTime: '',
@@ -113,11 +103,12 @@ const Favorites = () => {
         isAiGenerated: true,
       } as Recipe));
 
-      setFavoriteRecipes([...base, ...fetched, ...stubs]);
+      if (!controller.signal.aborted && scopeRef.current === scope) setFavorites({ scope, recipes: [...base, ...fetched, ...stubs] });
     };
 
-    resolveFavorites();
-  }, [savedRecipes, generatedRecipes]);
+    void resolveFavorites();
+    return () => controller.abort();
+  }, [savedRecipes, generatedRecipes, allRecipes, userId, scope]);
 
   const filteredRecipes = favoriteRecipes.filter((r) => {
     if (!searchQuery.trim()) return true;
@@ -170,7 +161,7 @@ const Favorites = () => {
               <div key={recipe.id} className="glass-card rounded-xl overflow-hidden group hover:scale-[1.02] transition-transform">
                 <div 
                   className="relative h-48 md:h-36 overflow-hidden cursor-pointer"
-                  onClick={() => navigate(`/recipe/${recipe.id}`, { state: { recipe } })}
+                  onClick={() => { if (recipe.instructions.length) navigate(`/recipe/${recipe.id}`, { state: { recipe } }); }}
                 >
                   {recipe.isAiGenerated ? (
                     <div className="w-full h-full bg-muted flex items-center justify-center text-muted-foreground">
@@ -199,7 +190,7 @@ const Favorites = () => {
                 <div className="p-4">
                   <h3 
                     className="text-white font-bold text-lg mb-2 cursor-pointer hover:text-primary transition-colors"
-                    onClick={() => navigate(`/recipe/${recipe.id}`, { state: { recipe } })}
+                    onClick={() => { if (recipe.instructions.length) navigate(`/recipe/${recipe.id}`, { state: { recipe } }); }}
                   >
                     {recipe.name}
                   </h3>
@@ -212,7 +203,8 @@ const Favorites = () => {
                   {/* Action buttons */}
                   <div className="flex gap-2">
                     <Button 
-                      onClick={() => navigate(`/recipe/${recipe.id}`, { state: { recipe } })}
+                      onClick={() => { if (recipe.instructions.length) navigate(`/recipe/${recipe.id}`, { state: { recipe } }); }}
+                      disabled={!recipe.instructions.length}
                       variant="outline"
                       className="flex-1"
                     >
@@ -223,6 +215,7 @@ const Favorites = () => {
                         // Navigate to recipe with cook=true parameter to start Cooking Mode directly
                         navigate(`/recipe/${recipe.id}?cook=true`, { state: { recipe } });
                       }}
+                      disabled={!recipe.instructions.length}
                       className="flex-1 bg-primary hover:bg-primary/90 font-semibold"
                     >
                       <ChefHat className="mr-2 h-4 w-4" />

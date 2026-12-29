@@ -13,6 +13,8 @@ interface SavedRecipe {
   saved_at: string;
 }
 
+const EMPTY_SAVED_RECIPES: SavedRecipe[] = [];
+
 export const useSavedRecipes = () => {
   const { user } = useAuth();
   const { toast } = useToast();
@@ -22,7 +24,7 @@ export const useSavedRecipes = () => {
   activeUserRef.current = userId;
   const generationRef = useRef(0);
   const [savedOwner, setSavedOwner] = useState<string | null>(null);
-  const savedRecipes = userId && savedOwner === userId ? savedRecipeState : [];
+  const savedRecipes = userId && savedOwner === userId ? savedRecipeState : EMPTY_SAVED_RECIPES;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const fetchInProgressRef = useState({ current: false })[0];

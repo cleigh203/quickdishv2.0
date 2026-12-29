@@ -1,68 +1,63 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
-import { Recipe } from '@/types/recipe';
+import type { Recipe } from '@/types/recipe';
 import { useAuth } from '@/contexts/AuthContext';
+import { decodeGeneratedRecipe } from '@/lib/generatedRecipeSchema';
 
+const EMPTY_GENERATED_RECIPES: Recipe[] = [];
 export const useGeneratedRecipes = () => {
   const { user } = useAuth();
   const userId = user?.id ?? null;
-  const owner = useRef(userId);
-  owner.current = userId;
-  const [state, setState] = useState<{ owner: string | null; recipes: Recipe[] }>({ owner: null, recipes: [] });
-  const [isLoading, setIsLoading] = useState(true);
-  const sequence = useRef(0);
-  const addGeneratedRecipe = (recipe: Recipe) => {
-    if (!userId || owner.current !== userId) return;
-    setState(prev => ({ owner: userId, recipes: [recipe, ...(prev.owner === userId ? prev.recipes.filter(r => r.id !== recipe.id) : [])] }));
-  };
-  const fetchGeneratedRecipes = async () => {
-    const request = ++sequence.current;
-    if (!userId) { setState({ owner: null, recipes: [] }); setIsLoading(false); return; }
-    setIsLoading(true);
+  const scopeRef = useRef({ owner: userId, additions: new Map<string, Recipe>() });
+  if (scopeRef.current.owner !== userId) scopeRef.current = { owner: userId, additions: new Map() };
+  const scope = scopeRef.current;
+  const [state, setState] = useState<{ scope: typeof scope; recipes: Recipe[]; loading: boolean }>({ scope, recipes: [], loading: Boolean(userId) });
+  const requestRef = useRef<AbortController | null>(null);
+  const active = useRef(false);
+  const current = useCallback(() => active.current && scopeRef.current === scope, [scope]);
+  const addGeneratedRecipe = useCallback((recipe: Recipe) => {
+    if (!userId || !current()) return;
+    scope.additions.set(recipe.id, recipe);
+    setState(prev => ({ scope, loading: false, recipes: [recipe, ...(prev.scope === scope ? prev.recipes.filter(r => r.id !== recipe.id) : [])] }));
+  }, [current, scope, userId]);
+  const fetchGeneratedRecipes = useCallback(async () => {
+    if (!current()) return;
+    requestRef.current?.abort();
+    if (!userId) { setState({ scope, recipes: [], loading: false }); return; }
+    const controller = new AbortController();
+    requestRef.current = controller;
+    setState(prev => ({ scope, recipes: prev.scope === scope ? prev.recipes : [], loading: true }));
+    const isCurrent = () => current() && requestRef.current === controller && !controller.signal.aborted;
+    const timeout = setTimeout(() => controller.abort(), 10000);
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 10000);
-      let result;
-      try {
-        result = await supabase.from('generated_recipes').select('*').eq('user_id', userId).order('created_at', { ascending: false }).abortSignal(controller.signal);
-      } finally { clearTimeout(timeoutId); }
-      if (owner.current !== userId || sequence.current !== request) return;
-      const { data, error } = result;
-      if (error) throw error;
-      // Transform database records to Recipe type
-      const recipes: Recipe[] = (data || []).map((record: any) => {
-        const isCustomRecipe = record.recipe_id?.startsWith('custom-');
-        return {
-          id: record.recipe_id,
-          name: record.name,
-          description: record.description || '',
-          cookTime: record.cook_time || '',
-          prepTime: record.prep_time || '',
-          difficulty: record.difficulty || 'Medium',
-          servings: record.servings || 4,
-          ingredients: record.ingredients as any[],
-          instructions: record.instructions as string[],
-          cuisine: record.cuisine || '',
-          imageUrl: record.image_url || '',
-          image: record.image_url || '',
-          nutrition: record.nutrition as any,
-          tags: record.tags || [],
-          isAiGenerated: !isCustomRecipe, // Custom recipes are NOT AI-generated
-          generatedAt: record.created_at
-        };
-      });
-
-      if (owner.current === userId && sequence.current === request) setState({ owner: userId, recipes });
+      const rows: Recipe[] = [];
+      const pageSize = 200;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await supabase.from('generated_recipes').select('*').eq('user_id', userId)
+          .order('created_at', { ascending: false }).order('id', { ascending: true }).range(offset, offset + pageSize - 1).abortSignal(controller.signal);
+        if (!isCurrent()) return;
+        if (error) throw error;
+        const page = data ?? [];
+        rows.push(...page.map(decodeGeneratedRecipe).filter((r): r is Recipe => r !== null));
+        if (page.length < pageSize) break;
+      }
+      if (isCurrent()) {
+        const loadedIds = new Set(rows.map(recipe => recipe.id));
+        const added = [...scope.additions.values()].filter(recipe => !loadedIds.has(recipe.id));
+        scope.additions.clear();
+        setState({ scope, recipes: [...added, ...rows], loading: false });
+      }
     } catch {
-      if (owner.current === userId && sequence.current === request) setState({ owner: userId, recipes: [] });
+      // Preserve previously loaded data for this account, never data from another account.
     } finally {
-      if (owner.current === userId && sequence.current === request) setIsLoading(false);
+      clearTimeout(timeout);
+      if (current() && requestRef.current === controller) setState(prev => prev.scope === scope ? { ...prev, loading: false } : { scope, recipes: [], loading: false });
     }
-  };
+  }, [current, scope, userId]);
   useEffect(() => {
-    setState({ owner: userId, recipes: [] });
-    fetchGeneratedRecipes();
-    return () => { sequence.current++; };
-  }, [userId]);
-  return { generatedRecipes: state.owner === userId ? state.recipes : [], isLoading: isLoading || state.owner !== userId, refetch: fetchGeneratedRecipes, addGeneratedRecipe };
+    active.current = true;
+    void fetchGeneratedRecipes();
+    return () => { active.current = false; requestRef.current?.abort(); };
+  }, [fetchGeneratedRecipes]);
+  return { generatedRecipes: state.scope === scope ? state.recipes : EMPTY_GENERATED_RECIPES, isLoading: state.scope !== scope || state.loading, refetch: fetchGeneratedRecipes, addGeneratedRecipe };
 };

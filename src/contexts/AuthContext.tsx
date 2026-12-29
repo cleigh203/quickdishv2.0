@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useRef, ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, useRef, useCallback, ReactNode } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 import { useNavigate } from 'react-router-dom';
@@ -19,16 +19,18 @@ const getSentry = async () => {
   return null;
 };
 
+interface AuthActionError { message: string; code?: string; email?: string }
+
 interface AuthContextType {
   user: User | null;
   session: Session | null;
   loading: boolean;
   isPremium: boolean;
   checkSubscription: () => Promise<void>;
-  signUp: (email: string, password: string, displayName: string) => Promise<{ error: any }>;
-  signIn: (email: string, password: string) => Promise<{ error: any }>;
+  signUp: (email: string, password: string, displayName: string) => Promise<{ error: AuthActionError | null }>;
+  signIn: (email: string, password: string) => Promise<{ error: AuthActionError | null }>;
   signOut: () => Promise<void>;
-  resetPassword: (email: string) => Promise<{ error: any }>;
+  resetPassword: (email: string) => Promise<{ error: AuthActionError | null }>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -51,7 +53,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const identityRef = useRef<string | null>(null);
   const premiumRequest = useRef(0);
-  const setIdentity = (session: Session | null) => {
+  const setIdentity = useCallback((session: Session | null) => {
     const owner = session?.user.id ?? null;
     if (identityRef.current !== owner) {
       identityRef.current = owner;
@@ -61,8 +63,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
     setUser(session?.user ?? null);
     setSession(session);
-  };
-  const checkSubscription = async () => {
+  }, [queryClient]);
+  const checkSubscription = useCallback(async () => {
     const owner = identityRef.current;
     const request = ++premiumRequest.current;
     if (!owner) { setIsPremium(false); return; }
@@ -72,115 +74,49 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     } catch {
       if (identityRef.current === owner && premiumRequest.current === request) setIsPremium(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    // Set up auth state listener FIRST
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (event, session) => {
-        
-        // Handle session expiration
-        if (event === 'TOKEN_REFRESHED') {
-          console.log('Token refreshed successfully');
-        }
-        
-        if (event === 'SIGNED_OUT') {
-          console.log('User signed out');
-        }
-        
-        setIdentity(session);
-        setLoading(false);
-        
-        // Set Sentry user context when user signs in
-        if (event === 'SIGNED_IN' && session?.user) {
-          getSentry().then(Sentry => {
-            if (Sentry) {
-              Sentry.setUser({
-                id: session.user.id,
-              });
-              Sentry.setTag('premium', isPremium ? 'true' : 'false');
-            }
-          });
-        }
-        
-        // Clear Sentry user context when user signs out
-        if (event === 'SIGNED_OUT') {
-          getSentry().then(Sentry => {
-            if (Sentry) {
-              Sentry.setUser(null);
-            }
-          });
-        }
-        
-        // Check subscription when user signs in
-        if (event === 'SIGNED_IN' && session) {
-          setTimeout(() => {
-            checkSubscription();
-          }, 0);
-          
-          // Initialize default pantry items for new users
-          if (session.user) {
-            initializeDefaultPantryItems(session.user.id, supabase).catch((error) => {
-              // Silently fail - this is not critical
-              if (import.meta.env.DEV) {
-                console.log('Pantry initialization:', error);
-              }
-            });
-          }
-        }
-        
-        // Redirect to login if session expired while user is on a protected route
-        if (event === 'SIGNED_OUT' && window.location.pathname !== '/auth') {
-          setIsPremium(false);
-          setTimeout(() => {
-            const isProtectedRoute = !['/auth', '/'].includes(window.location.pathname);
-            if (isProtectedRoute) {
-              navigate('/auth');
-            }
-          }, 100);
-        }
-      }
-    );
-
-    // THEN check for existing session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setIdentity(session);
+    let active = true;
+    let sawAuthEvent = false;
+    // Supabase auth events take precedence over an older getSession response.
+    // Keep the listener synchronous; provider calls happen in separate effects.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (!active) return;
+      sawAuthEvent = true;
+      setIdentity(nextSession);
       setLoading(false);
-      
-      // Set Sentry user context if session exists
-      if (session?.user) {
-        getSentry().then(Sentry => {
-          if (Sentry) {
-            Sentry.setUser({
-              id: session.user.id,
-            });
-          }
-        });
+      if (event === 'SIGNED_OUT' && !['/auth', '/'].includes(window.location.pathname)) {
+        navigate('/auth');
       }
-      
-      // Check subscription on initial load if user is logged in
-      if (session) {
-        setTimeout(() => {
-          checkSubscription();
-        }, 0);
-        
-        // Initialize default pantry items if user has none
-        if (session.user) {
-          initializeDefaultPantryItems(session.user.id, supabase).catch((error) => {
-            // Silently fail - this is not critical
-            if (import.meta.env.DEV) {
-              console.log('Pantry initialization:', error);
-            }
-          });
-        }
-      }
-    }).catch((error) => {
-      console.error('Error getting session:', error);
-      setLoading(false);
     });
+    void supabase.auth.getSession().then(({ data: { session: initialSession } }) => {
+      if (!active || sawAuthEvent) return;
+      setIdentity(initialSession);
+      setLoading(false);
+    }).catch(() => {
+      if (active && !sawAuthEvent) { setIdentity(null); setLoading(false); }
+    });
+    return () => { active = false; subscription.unsubscribe(); };
+  }, [navigate, setIdentity]);
 
-    return () => subscription.unsubscribe();
-  }, [navigate]);
+  const userId = user?.id ?? null;
+  useEffect(() => {
+    let active = true;
+    void getSentry().then(Sentry => {
+      if (!active || identityRef.current !== userId || !Sentry) return;
+      Sentry.setUser(userId ? { id: userId } : null);
+      Sentry.setTag('premium', isPremium ? 'true' : 'false');
+    });
+    return () => { active = false; };
+  }, [userId, isPremium]);
+
+  useEffect(() => {
+    if (!userId || identityRef.current !== userId) return;
+    void initializeDefaultPantryItems(userId, supabase).catch(() => {
+      if (import.meta.env.DEV) console.warn('Default pantry initialization was not confirmed');
+    });
+  }, [userId]);
 
   const signUp = async (email: string, password: string, displayName: string) => {
     try {
@@ -201,11 +137,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       
       if (error) {
         const errorInfo = handleSupabaseError(error);
-        return { error: { message: errorInfo.description, ...error } };
+        return { error: { ...error, message: errorInfo.description } };
       }
       
       return { data, error: null };
-    } catch (error: any) {
+    } catch (error) {
       const errorInfo = handleSupabaseError(error);
       return { error: { message: errorInfo.description } };
     }
@@ -250,7 +186,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       }
       
       return { error: null };
-    } catch (error: any) {
+    } catch (error) {
       const errorInfo = handleSupabaseError(error);
       return { error: { message: errorInfo.description } };
     }
@@ -275,13 +211,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // 5. Clear sessionStorage
       sessionStorage.clear();
       
-      // 6. Clear Sentry user context
-      getSentry().then(Sentry => {
-        if (Sentry) {
-          Sentry.setUser(null);
-        }
-      });
-      
       // 7. Clear IndexedDB (Supabase uses this for session storage)
       if (window.indexedDB) {
         try {
@@ -299,14 +228,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               })
           );
         } catch (error) {
-          console.error('Error clearing IndexedDB:', error);
+          console.error('Local browser storage cleanup could not be confirmed');
         }
       }
       
       // 7. Force a hard page refresh to ensure all state is cleared
       window.location.href = '/auth';
     } catch (error) {
-      console.error('Error signing out:', error);
+      console.error('Sign-out could not be confirmed');
       // Even on error, clear everything and force refresh
       queryClient.clear();
       setIdentity(null);
@@ -325,11 +254,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       
       if (error) {
         const errorInfo = handleSupabaseError(error);
-        return { error: { message: errorInfo.description, ...error } };
+        return { error: { ...error, message: errorInfo.description } };
       }
       
       return { error: null };
-    } catch (error: any) {
+    } catch (error) {
       const errorInfo = handleSupabaseError(error);
       return { error: { message: errorInfo.description } };
     }
@@ -337,7 +266,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   // Refresh premium status periodically (every 5 minutes) to catch subscription changes
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
     
     // Check subscription on initial load
     checkSubscription();
@@ -348,7 +277,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }, 5 * 60 * 1000); // 5 minutes
     
     return () => clearInterval(interval);
-  }, [user]);
+  }, [userId, checkSubscription]);
 
   const value = {
     user,

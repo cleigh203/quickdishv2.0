@@ -1,54 +1,14 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const corsHeaders = {
+// Legacy, unverified API integration. Never claim a cart change or expose provider data.
+// The supported shopping flow is instacart-create-list, followed by customer checkout.
+const headers = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Content-Type': 'application/json',
+  'Cache-Control': 'no-store',
 };
-
-serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders });
-  }
-
-  try {
-    const { itemId, quantity, userId } = await req.json();
-
-    if (!itemId || !quantity) {
-      return new Response(
-        JSON.stringify({ error: 'Item ID and quantity are required' }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    }
-
-    // Use configured Instacart API key and base URL (not used in stubbed flow yet)
-    const INSTACART_API_KEY = Deno.env.get('INSTACART_API_KEY') || '';
-    const INSTACART_BASE_URL = Deno.env.get('INSTACART_BASE_URL') || 'https://connect.instacart.com';
-
-    // For adding to cart, we need to get the item details first
-    // This is a simplified implementation - in production you'd need proper cart management
-
-    // For now, just return success (actual cart integration would require more complex setup)
-    console.log(`Adding ${quantity}x item ${itemId} to Instacart cart for user ${userId}`);
-
-    return new Response(
-      JSON.stringify({
-        success: true,
-        message: `Added ${quantity} item(s) to your Instacart cart`,
-        itemId,
-        quantity,
-        // In a full implementation, you'd return cart details, delivery options, etc.
-      }),
-      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    );
-
-  } catch (error: any) {
-    console.error('Error in instacart-add-to-cart function:', error);
-    return new Response(
-      JSON.stringify({
-        error: error.message || 'Failed to add item to Instacart cart',
-        details: error.stack
-      }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    );
-  }
+serve((req) => {
+  if (req.method === 'OPTIONS') return new Response(null, { headers });
+  return new Response(JSON.stringify({ error: 'Direct retailer search and cart changes are unavailable. Use the QuickDish shopping list link to shop on Instacart.' }), { status: 501, headers });
 });

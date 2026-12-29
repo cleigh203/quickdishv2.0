@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { useCallback, useRef, useEffect } from 'react';
 import { parseExactQuantity } from '@/utils/recipeHelpers';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
@@ -57,128 +57,57 @@ export const formatInstacartIngredient = (row: { item?: unknown; name?: unknown;
   const known = quantity !== null && Number.isFinite(quantity) && quantity > 0 && quantity <= 100000 && Boolean(normalizedUnit);
   return { item: name, amount: known ? String(quantity) : '', unit: known ? normalizedUnit : '', display_amount: displayAmount, measurement_known: known };
 };
-const validInstacartLink = (raw: unknown): raw is string => {
+export const validInstacartLink = (raw: unknown): raw is string => {
   try {
     if (typeof raw !== 'string') return false;
     const url = new URL(raw);
-    return url.protocol === 'https:' && !url.username && !url.password && (url.hostname === 'instacart.com' || url.hostname.endsWith('.instacart.com') || url.hostname === 'customers.dev.instacart.tools');
+    return url.protocol === 'https:' && !url.port && !url.username && !url.password && (url.hostname === 'instacart.com' || url.hostname.endsWith('.instacart.com') || url.hostname === 'customers.dev.instacart.tools');
   } catch { return false; }
 };
 
 export const useInstacart = () => {
-  const [isSearching, setIsSearching] = useState(false);
-  const [searchResults, setSearchResults] = useState<InstacartItem[]>([]);
   const { toast } = useToast();
   const { user } = useAuth();
-  const linkCache = useRef(new Map<string, { url: string; expires: number }>());
+  const userId = user?.id ?? null;
+  const scopeRef = useRef({ owner: userId, links: new Map<string, { url: string; expires: number }>() });
+  if (scopeRef.current.owner !== userId) scopeRef.current = { owner: userId, links: new Map() };
+  const scope = scopeRef.current;
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; scope.links.clear(); }; }, [scope]);
 
-  const searchItems = useCallback(async (searchTerm: string): Promise<InstacartSearchResult | null> => {
-    if (!searchTerm.trim()) {
-      setSearchResults([]);
-      return null;
-    }
-
-    setIsSearching(true);
-
+  const createShoppingListLink = useCallback(async (recipeOrItems: unknown, title?: string) => {
+    if (!mounted.current || scopeRef.current !== scope) return null;
     try {
-      const { data, error } = await supabase.functions.invoke('instacart-search', {
-        body: { searchTerm }
-      });
-
-      if (error) {
-        console.error('Instacart search error:', error);
-        toast({
-          title: "Search failed",
-          description: error.message || "Failed to search Instacart",
-          variant: "destructive"
-        });
-        return null;
-      }
-
-      if (data?.items) {
-        setSearchResults(data.items);
-        return data;
-      }
-
-      return null;
-    } catch (error: any) {
-      console.error('Instacart search failed:', error);
-      toast({
-        title: "Search failed",
-        description: "Unable to search Instacart. Please try again.",
-        variant: "destructive"
-      });
-      return null;
-    } finally {
-      setIsSearching(false);
-    }
-  }, [toast]);
-
-  const addToCart = useCallback(async (item: InstacartItem, quantity: number = 1) => {
-    try {
-      const { data, error } = await supabase.functions.invoke('instacart-add-to-cart', {
-        body: { itemId: item.id, quantity, userId: user?.id || 'current-user' }
-      });
-
-      if (error) {
-        console.error('Instacart add to cart error:', error);
-        toast({
-          title: "Failed to add to cart",
-          description: error.message || "Unable to add item to Instacart cart",
-          variant: "destructive"
-        });
-        return;
-      }
-
-      if (data?.success) {
-        toast({
-          title: "Added to Instacart cart",
-          description: `${quantity}x ${item.name} added to your cart`,
-        });
-      }
-    } catch (error: any) {
-      console.error('Failed to add to cart:', error);
-      toast({
-        title: "Failed to add to cart",
-        description: error.message || "Unable to add item to Instacart cart",
-        variant: "destructive"
-      });
-    }
-  }, [toast]);
-
-  const createShoppingListLink = useCallback(async (recipeOrItems: any, title?: string) => {
-    try {
-      const isRecipe = Boolean(recipeOrItems && !Array.isArray(recipeOrItems) && Array.isArray(recipeOrItems.ingredients) && Array.isArray(recipeOrItems.instructions));
-      const rows = isRecipe ? recipeOrItems.ingredients : recipeOrItems;
+      const recipe = recipeOrItems && typeof recipeOrItems === 'object' && !Array.isArray(recipeOrItems)
+        ? recipeOrItems as Record<string, unknown> : null;
+      const isRecipe = Boolean(recipe && Array.isArray(recipe.ingredients) && Array.isArray(recipe.instructions));
+      const rows: unknown = isRecipe ? recipe?.ingredients : recipeOrItems;
       if (!Array.isArray(rows) || !rows.length || rows.length > 200) throw new Error('Choose between 1 and 200 grocery entries.');
-      const ingredients = rows.filter(row => row?.checked !== true).map(formatInstacartIngredient);
+      const validRows = rows.filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object' && !Array.isArray(row)));
+      if (validRows.length !== rows.length) throw new Error('Check the names of your grocery items first.');
+      const ingredients = validRows.filter(row => row.checked !== true).map(formatInstacartIngredient);
       if (!ingredients.length || ingredients.some(row => !row)) throw new Error('Check the names of your grocery items first.');
       const recipePayload = {
-        name: isRecipe ? recipeOrItems.name : (title || 'QuickDish Shopping List'),
-        image_url: isRecipe ? (recipeOrItems.imageUrl || recipeOrItems.image_url || recipeOrItems.image || '') : '',
-        instructions: isRecipe ? recipeOrItems.instructions : [],
+        name: isRecipe ? recipe?.name : (title || 'QuickDish Shopping List'),
+        image_url: isRecipe ? (recipe?.imageUrl || recipe?.image_url || recipe?.image || '') : '',
+        instructions: isRecipe ? recipe?.instructions : [],
         link_type: isRecipe ? 'recipe' : 'shopping_list',
         ingredients,
       };
-      const key = JSON.stringify([user?.id || 'guest', recipePayload]);
-      const cached = linkCache.current.get(key);
+      const key = JSON.stringify([userId, recipePayload]);
+      const cached = scope.links.get(key);
       if (cached && cached.expires > Date.now()) return cached.url;
       const { data, error } = await supabase.functions.invoke('instacart-create-list', { body: { recipe: recipePayload } });
+      if (!mounted.current || scopeRef.current !== scope) return null;
       if (error || data?.error || !validInstacartLink(data?.products_link_url)) throw new Error('Unable to create a retailer link. Please try again.');
-      if (linkCache.current.size >= 8) linkCache.current.clear();
-      linkCache.current.set(key, { url: data.products_link_url, expires: Date.now() + 15 * 60 * 1000 });
-      return data.products_link_url as string;
-    } catch (error: any) {
-      toast({ title: 'Could not open Instacart', description: error?.message || 'Try again or use your in-store checklist.', variant: 'destructive' });
+      if (scope.links.size >= 8) scope.links.clear();
+      scope.links.set(key, { url: data.products_link_url, expires: Date.now() + 15 * 60 * 1000 });
+      return data.products_link_url;
+    } catch (error) {
+      if (mounted.current && scopeRef.current === scope) toast({ title: 'Could not open Instacart', description: error instanceof Error ? error.message : 'Try again or use your in-store checklist.', variant: 'destructive' });
       return null;
     }
-  }, [toast, user?.id]);
+  }, [toast, userId, scope]);
 
-  return {
-    searchItems,
-    addToCart,
-    createShoppingListLink,
-    isSearching,
-    searchResults
-  };
+  return { createShoppingListLink };
 };

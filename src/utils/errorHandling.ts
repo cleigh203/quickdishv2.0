@@ -1,5 +1,3 @@
-import { PostgrestError } from '@supabase/supabase-js';
-
 export interface ErrorResult {
   title: string;
   description: string;
@@ -19,7 +17,18 @@ const ERROR_MESSAGES = {
   generic: "Something went wrong. Please try again.",
 } as const;
 
-export const handleSupabaseError = (error: any): ErrorResult => {
+export const errorDetails = (value: unknown): { message: string; code?: string; status?: number; name?: string } => {
+  const error = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  return {
+    message: typeof error.message === 'string' ? error.message : typeof value === 'string' ? value : '',
+    code: typeof error.code === 'string' ? error.code : undefined,
+    status: typeof error.status === 'number' && Number.isFinite(error.status) ? error.status : undefined,
+    name: typeof error.name === 'string' ? error.name : undefined,
+  };
+};
+
+export const handleSupabaseError = (value: unknown): ErrorResult => {
+  const error = errorDetails(value);
   // Network errors
   if (error.message?.includes('Failed to fetch') || 
       error.message?.includes('NetworkError') ||
@@ -81,7 +90,7 @@ export const handleSupabaseError = (error: any): ErrorResult => {
   }
 
   // Server errors (5xx)
-  if (error.status >= 500) {
+  if (error.status !== undefined && error.status >= 500) {
     return {
       title: 'Server Error',
       description: 'Our servers are having trouble. Please try again',
@@ -133,7 +142,7 @@ export const retryOperation = async <T>(
   maxRetries: number = 3,
   delayMs: number = 1000
 ): Promise<T> => {
-  let lastError: any;
+  let lastError: unknown;
   
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
