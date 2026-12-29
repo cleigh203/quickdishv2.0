@@ -1,24 +1,23 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { manageBilling } from "@/utils/stripe";
+import { getVerifiedSubscription, manageBilling } from "@/utils/stripe";
 import { supabase } from "@/integrations/supabase/client";
 import PricingPlans from "@/components/PricingPlans";
 
 export default function Billing() {
   const [status, setStatus] = useState<string>('free');
   const [loading, setLoading] = useState(false);
+  const [billingError, setBillingError] = useState('');
 
   useEffect(() => {
     const fetchStatus = async () => {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
-      const { data } = await supabase
-        .from('profiles')
-        .select('subscription_status')
-        .eq('id', user.id)
-        .single();
-      if (data?.subscription_status) setStatus(data.subscription_status);
+      try {
+        const result = await getVerifiedSubscription(user.id);
+        setStatus(result.status ?? 'pending verification');
+      } catch { setStatus('unavailable'); }
     };
     fetchStatus();
   }, []);
@@ -26,8 +25,9 @@ export default function Billing() {
   const handleManage = async () => {
     try {
       setLoading(true);
+      setBillingError('');
       await manageBilling();
-    } finally {
+    } catch { setBillingError('Unable to open billing. Please try again or contact support.'); } finally {
       setLoading(false);
     }
   };
@@ -46,6 +46,7 @@ export default function Billing() {
         </CardContent>
       </Card>
 
+      {billingError && <p role="alert" className="text-sm text-destructive">{billingError}</p>}
       <PricingPlans />
     </div>
   );

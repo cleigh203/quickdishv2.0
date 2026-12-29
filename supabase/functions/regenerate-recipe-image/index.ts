@@ -1,3 +1,4 @@
+import { fail, preflight, readJson, requireAdmin, RequestError } from '../_shared/security.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -7,12 +8,12 @@ const corsHeaders = {
 };
 
 serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders });
-  }
-
+  const early = preflight(req);
+  if (early) return early;
   try {
-    const { recipeId, recipeName, prompt } = await req.json();
+    await requireAdmin(req);
+    const { recipeId, recipeName, prompt } = await readJson(req, 128 * 1024);
+    if (typeof recipeId !== 'string' || recipeId.length > 200 || typeof recipeName !== 'string' || !recipeName.trim() || recipeName.length > 200 || (prompt !== undefined && (typeof prompt !== 'string' || prompt.length > 2000))) throw new RequestError(400, 'Invalid recipe image request');
 
     if (!recipeId || !recipeName) {
       return new Response(
@@ -37,6 +38,7 @@ serve(async (req) => {
     const imagePrompt = prompt || `High-quality, appetizing photo of ${recipeName}, professional food photography, restaurant-quality plating, natural lighting, shallow depth of field, 4K resolution`;
 
     const imageResponse = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+      signal: AbortSignal.timeout(30000),
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${LOVABLE_API_KEY}`,
@@ -55,9 +57,7 @@ serve(async (req) => {
     });
 
     if (!imageResponse.ok) {
-      const errorText = await imageResponse.text();
-      console.error('Image generation failed:', errorText);
-      throw new Error(`Image generation failed: ${errorText}`);
+      throw new Error(`Image generation failed: `);
     }
 
     const imageData = await imageResponse.json();
@@ -78,7 +78,7 @@ serve(async (req) => {
       .single();
 
     if (error) {
-      console.error('Database update error:', error);
+      console.error('QuickDish operation failed');
       throw error;
     }
 
@@ -93,11 +93,5 @@ serve(async (req) => {
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
 
-  } catch (error) {
-    console.error('Error in regenerate-recipe-image:', error);
-    return new Response(
-      JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    );
-  }
+  } catch (error) { return fail(error); }
 });

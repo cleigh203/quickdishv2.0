@@ -229,7 +229,6 @@ export const AIRecipeChat: React.FC = () => {
             cookTime: r.cookTime,
             difficulty: r.difficulty
           })),
-          userId: user?.id
         }
       });
 

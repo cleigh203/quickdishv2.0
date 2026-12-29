@@ -1,3 +1,4 @@
+import { fail, preflight, readJson, requireAdmin, RequestError } from '../_shared/security.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -7,12 +8,12 @@ const corsHeaders = {
 };
 
 serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders });
-  }
-
+  const early = preflight(req);
+  if (early) return early;
   try {
-    const { recipes } = await req.json();
+    await requireAdmin(req);
+    const { recipes } = await readJson(req, 128 * 1024);
+    if (!Array.isArray(recipes) || !recipes.length || recipes.length > 20 || recipes.some(x => !x || typeof x.name !== 'string' || x.name.length > 200)) throw new RequestError(400, 'Batch must contain 1–20 valid recipes');
 
     if (!recipes || !Array.isArray(recipes)) {
       return new Response(
@@ -42,6 +43,7 @@ serve(async (req) => {
 
         console.log(`Generating image for: ${recipe.name}`);
         const imageResponse = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+          signal: AbortSignal.timeout(30000),
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${LOVABLE_API_KEY}`,
@@ -60,9 +62,7 @@ serve(async (req) => {
         });
 
         if (!imageResponse.ok) {
-          const errorText = await imageResponse.text();
-          console.error('Image generation failed:', errorText);
-          throw new Error(`Image generation failed: ${errorText}`);
+          throw new Error(`Image generation failed: `);
         }
 
         const imageData = await imageResponse.json();
@@ -158,11 +158,11 @@ serve(async (req) => {
         await new Promise(resolve => setTimeout(resolve, 2000));
 
       } catch (error) {
-        console.error(`Error processing ${recipe.name}:`, error);
+        console.error('QuickDish operation failed');
         results.push({
           recipeName: recipe.name,
           success: false,
-          error: error instanceof Error ? error.message : 'Unknown error'
+          error: 'Operation could not be completed'
         });
       }
     }
@@ -178,11 +178,5 @@ serve(async (req) => {
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
 
-  } catch (error) {
-    console.error('Error in migrate-static-recipes:', error);
-    return new Response(
-      JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    );
-  }
+  } catch (error) { return fail(error); }
 });

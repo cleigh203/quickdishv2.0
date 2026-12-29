@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
-import { supabase } from "@/integrations/supabase/client";
+import { useSubscription } from "@/hooks/useSubscription";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Check, Sparkles } from "lucide-react";
@@ -14,42 +13,8 @@ interface PremiumGuardProps {
 export const PremiumGuard = ({ children }: PremiumGuardProps) => {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const [isPremium, setIsPremium] = useState<boolean | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const checkPremiumStatus = async () => {
-      if (!user) {
-        setIsPremium(false);
-        setLoading(false);
-        return;
-      }
-
-      try {
-        const { data, error } = await supabase
-          .from("profiles")
-          .select("is_premium, subscription_status")
-          .eq("id", user.id)
-          .single();
-
-        if (error) {
-          console.error("Error checking premium status:", error);
-          setIsPremium(false);
-        } else {
-          // Check is_premium first, then subscription_status as fallback
-          const isPremium = data?.is_premium === true || data?.subscription_status === 'active' || data?.subscription_status === 'trialing';
-          setIsPremium(isPremium);
-        }
-      } catch (error) {
-        console.error("Error checking premium status:", error);
-        setIsPremium(false);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    checkPremiumStatus();
-  }, [user]);
+  const { data: subscription, isLoading: loading } = useSubscription();
+  const isPremium = Boolean(user && subscription?.userId === user.id && subscription.isPremium);
 
   if (loading) {
     return (
@@ -103,7 +68,7 @@ export const PremiumGuard = ({ children }: PremiumGuardProps) => {
 
             <div className="space-y-3">
               {[
-                "Unlimited AI chat conversations",
+                "Chef Quinn AI chat (20 messages per day)",
                 "Personalized recipe recommendations",
                 "Cooking tips and techniques",
                 "Ingredient substitution advice",

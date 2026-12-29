@@ -1,9 +1,10 @@
-import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, useRef, ReactNode } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 import { useNavigate } from 'react-router-dom';
 import { handleSupabaseError } from '@/utils/errorHandling';
 import { useQueryClient } from '@tanstack/react-query';
+import { getVerifiedSubscription } from '@/utils/stripe';
 import { initializeDefaultPantryItems } from '@/utils/defaultPantryItems';
 
 // Helper to get Sentry (only in production with DSN)
@@ -48,88 +49,28 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
+  const identityRef = useRef<string | null>(null);
+  const premiumRequest = useRef(0);
+  const setIdentity = (session: Session | null) => {
+    const owner = session?.user.id ?? null;
+    if (identityRef.current !== owner) {
+      identityRef.current = owner;
+      premiumRequest.current++;
+      setIsPremium(false);
+      queryClient.clear();
+    }
+    setUser(session?.user ?? null);
+    setSession(session);
+  };
   const checkSubscription = async () => {
+    const owner = identityRef.current;
+    const request = ++premiumRequest.current;
+    if (!owner) { setIsPremium(false); return; }
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        setIsPremium(false);
-        return;
-      }
-
-      // 🔓 DEV MODE OVERRIDE: Check environment variable first
-      // Set VITE_DEV_PREMIUM_ENABLED=true in .env.local for testing
-      if (import.meta.env.VITE_DEV_PREMIUM_ENABLED === 'true') {
-        console.log('🔓 DEV MODE: Premium features enabled via environment variable');
-        setIsPremium(true);
-        return;
-      }
-
-      // Always fetch FRESH data from database - don't rely on cached context
-      // Check BOTH is_premium and subscription_tier fields
-      try {
-        const { data: profile, error } = await supabase
-          .from('profiles')
-          .select('is_premium, subscription_tier, subscription_status')
-          .eq('id', session.user.id)
-          .single();
-
-        // Handle profile errors gracefully
-        if (error) {
-          // Only log in dev mode or if it's not a "not found" error (profile might not exist yet)
-          if (import.meta.env.DEV || (error.code !== 'PGRST116' && error.message !== 'JSON object requested, multiple (or no) rows returned')) {
-            console.error('Profile fetch error in AuthContext:', error);
-          }
-          // Set premium to false if profile doesn't exist
-          setIsPremium(false);
-          return;
-        } else if (profile) {
-          // Check for premium status - check BOTH is_premium AND subscription_tier
-          // is_premium is the primary source of truth
-          const isPremiumUser = profile.is_premium === true || profile.subscription_tier === 'premium';
-          
-          if (isPremiumUser) {
-            setIsPremium(true);
-            return;
-          } else {
-            setIsPremium(false);
-            return;
-          }
-        }
-      } catch (error: any) {
-        // Only log in dev mode
-        if (import.meta.env.DEV) {
-          console.error('Error fetching profile in AuthContext:', error);
-        }
-        // Set premium to false on error
-        setIsPremium(false);
-        // Continue with normal flow if profile fetch fails
-      }
-
-      // In dev mode, stop here (don't check Stripe)
-      // Premium status should already be set from database check above
-      if (import.meta.env.DEV) {
-        // Don't override if we already set it from database
-        if (isPremium === false) {
-          console.log('🧪 Dev mode: No premium in database');
-        }
-        return;
-      }
-
-      // Production: check via Stripe
-      // TODO: Re-enable once check-subscription Edge Function is fixed
-      // const { data, error } = await supabase.functions.invoke('check-subscription');
-      
-      // Temporarily disable Stripe check to prevent app hanging
-      setIsPremium(false);
-      
-      // if (!error && data?.subscribed) {
-      //   setIsPremium(true);
-      // } else {
-      //   setIsPremium(false);
-      // }
-    } catch (error) {
-      console.error('Error checking subscription:', error);
-      setIsPremium(false);
+      const result = await getVerifiedSubscription(owner);
+      if (identityRef.current === owner && premiumRequest.current === request) setIsPremium(result.isPremium);
+    } catch {
+      if (identityRef.current === owner && premiumRequest.current === request) setIsPremium(false);
     }
   };
 
@@ -147,8 +88,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           console.log('User signed out');
         }
         
-        setSession(session);
-        setUser(session?.user ?? null);
+        setIdentity(session);
         setLoading(false);
         
         // Set Sentry user context when user signs in
@@ -157,7 +97,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             if (Sentry) {
               Sentry.setUser({
                 id: session.user.id,
-                email: session.user.email,
               });
               Sentry.setTag('premium', isPremium ? 'true' : 'false');
             }
@@ -205,8 +144,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     // THEN check for existing session
     supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
+      setIdentity(session);
       setLoading(false);
       
       // Set Sentry user context if session exists
@@ -215,7 +153,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           if (Sentry) {
             Sentry.setUser({
               id: session.user.id,
-              email: session.user.email,
             });
           }
         });
@@ -327,8 +264,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       queryClient.clear();
       
       // 3. Reset all context state
-      setUser(null);
-      setSession(null);
+      setIdentity(null);
       setIsPremium(false);
       setLoading(false);
       
@@ -372,8 +308,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       console.error('Error signing out:', error);
       // Even on error, clear everything and force refresh
       queryClient.clear();
-      setUser(null);
-      setSession(null);
+      setIdentity(null);
       setIsPremium(false);
       localStorage.clear();
       sessionStorage.clear();
@@ -408,7 +343,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     
     // Refresh every 5 minutes to catch subscription changes
     const interval = setInterval(() => {
-      console.log('🔄 Refreshing premium status...');
       checkSubscription();
     }, 5 * 60 * 1000); // 5 minutes
     

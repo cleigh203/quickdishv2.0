@@ -1,3 +1,4 @@
+import { verifiedPremium } from '@/utils/stripe';
 import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { useAIUsage } from '@/hooks/useSubscription';
 import { User, ChefHat, Settings, Package, LogOut, Edit, Lock, Trash2, Loader2, Heart, Crown, HelpCircle, Palette, Mail, Calendar, Target, Download, AlertCircle } from "lucide-react";
@@ -55,13 +56,9 @@ const Profile = () => {
   const [subscriptionModalOpen, setSubscriptionModalOpen] = useState(false);
   const [profileData, setProfileData] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [deleting, setDeleting] = useState(false);
   const [subscriptionEnd, setSubscriptionEnd] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const [isPremium, setIsPremium] = useState(() => {
-    return localStorage.getItem('premiumUser') === 'true';
-  });
 
   const [pantryItems, setPantryItems] = useState<string[] | null>(null);
   const [loadingPantry, setLoadingPantry] = useState(false);
@@ -79,6 +76,8 @@ const Profile = () => {
 
   // Scroll restoration - ensures main pages start at top
 
+  const profileOwner = useRef(user?.id);
+  profileOwner.current = user?.id;
   // Fetch profile data
   const fetchProfile = async () => {
     if (!user) {
@@ -90,9 +89,10 @@ const Profile = () => {
       // Fetch profile data (without sensitive payment info)
       const { data: profileData, error: profileError } = await supabase
         .from('profiles')
-        .select('id, display_name, avatar_url, dietary_preferences, skill_level, favorite_cuisines, learning_goals, is_premium, theme_preference, has_completed_onboarding, created_at, free_generations_used_today')
+        .select('id, display_name, avatar_url, dietary_preferences, skill_level, favorite_cuisines, learning_goals, is_premium, theme_preference, has_completed_onboarding, created_at')
         .eq('id', user.id)
         .single();
+      if (profileOwner.current !== user.id) return;
 
       // Handle missing profile gracefully (profile might not exist yet for new users)
       if (profileError) {
@@ -113,7 +113,7 @@ const Profile = () => {
             theme_preference: null,
             free_generations_used_today: 0,
           });
-          setIsPremium(false);
+
           setLoading(false);
           return;
         }
@@ -124,13 +124,15 @@ const Profile = () => {
       // Fetch subscription data separately (more secure)
       const { data: subscriptionData } = await supabase
         .from('user_subscriptions')
-        .select('stripe_customer_id, stripe_subscription_id, subscription_status, stripe_product_id')
+        .select('stripe_customer_id, stripe_subscription_id, subscription_status, stripe_product_id, billing_verified_at, subscription_end_date')
         .eq('user_id', user.id)
-        .single();
+        .maybeSingle();
+      if (profileOwner.current !== user.id) return;
 
       // Combine data for ProfileData type
       const combinedData = {
         ...profileData,
+        is_premium: verifiedPremium(subscriptionData),
         stripe_customer_id: subscriptionData?.stripe_customer_id || null,
         stripe_subscription_id: subscriptionData?.stripe_subscription_id || null,
         subscription_status: subscriptionData?.subscription_status || null,
@@ -138,8 +140,9 @@ const Profile = () => {
       };
 
               setProfileData(combinedData as ProfileData);
+      setSubscriptionEnd(subscriptionData?.billing_verified_at ? subscriptionData.subscription_end_date : null);
         // Update premium status from database
-        setIsPremium(profileData?.is_premium || false);
+
         
         // Subscription data is already in profiles table, no need to call Edge Function
         // Removed check-subscription Edge Function call - subscription data comes from profiles table via webhooks
@@ -148,6 +151,7 @@ const Profile = () => {
         // Refetch AI usage to update generation counter with correct premium status
         refetchAIUsage();
     } catch (error: any) {
+      if (profileOwner.current !== user.id) return;
       // Only log in dev mode or if it's a real error (not just missing profile)
       if (import.meta.env.DEV || (error.code !== 'PGRST116' && !error.message?.includes('No rows returned'))) {
         console.error('Error fetching profile:', error);
@@ -170,24 +174,27 @@ const Profile = () => {
           theme_preference: null,
           free_generations_used_today: 0,
         });
-        setIsPremium(false);
+
       }
     } finally {
-      setLoading(false);
+      if (profileOwner.current === user.id) setLoading(false);
     }
   };
 
   useEffect(() => {
+    setProfileData(null);
+    setSubscriptionEnd(null);
+    setLoading(true);
     fetchProfile();
-  }, [user]);
+  }, [user?.id]);
 
   // Handle Stripe success redirect with query params
   useEffect(() => {
     const status = searchParams.get('status');
     if (status === 'success') {
       toast({
-        title: "✅ Premium activated!",
-        description: "Your subscription is now active. Enjoy all premium features!",
+        title: "Payment submitted for verification",
+        description: "Your subscription status will update when billing is verified.",
         duration: 5000,
       });
       // Clean up URL
@@ -290,51 +297,6 @@ const Profile = () => {
     navigate('/pantry');
   };
 
-  const togglePremium = async () => {
-    if (!user) return;
-    
-    const newStatus = !isPremium;
-    
-    try {
-      // Update database
-      const { error } = await supabase
-        .from('profiles')
-        .update({ is_premium: newStatus })
-        .eq('id', user.id);
-
-      if (error) throw error;
-
-      // Update local state
-      setIsPremium(newStatus);
-      localStorage.setItem('premiumUser', newStatus.toString());
-      
-      if (newStatus) {
-        localStorage.setItem('recipesGenerated', '0');
-        toast({
-          title: "🧪 Test Premium Activated!",
-          description: "All premium features unlocked for testing",
-        });
-      } else {
-        toast({
-          title: "Test Premium Deactivated",
-          description: "Reverted to free tier",
-        });
-      }
-
-              // Refresh profile to confirm - no need to call checkSubscription Edge Function
-        // Subscription data is already in profiles table and updated via webhooks
-        fetchProfile();
-        // Refetch AI usage to update generation counter immediately
-        refetchAIUsage();
-    } catch (error: any) {
-      console.error('Error toggling premium:', error);
-      toast({
-        title: "Error updating premium status",
-        description: "Please try again",
-      });
-    }
-  };
-
   const handleInstallApp = async () => {
     if (deferredPrompt) {
       // PWA install prompt is available, show it
@@ -382,96 +344,10 @@ const Profile = () => {
     }
   };
 
-  const handleDeleteAccount = async () => {
-    if (!user) return;
-
-    setDeleting(true);
-    try {
-      const userId = user.id;
-
-      // Delete all user data in parallel for better performance
-      const deletePromises = [
-        // Delete saved recipes
-        supabase.from('saved_recipes').delete().eq('user_id', userId),
-        // Delete meal plans
-        supabase.from('meal_plans').delete().eq('user_id', userId),
-        // Delete generated recipes
-        supabase.from('generated_recipes').delete().eq('user_id', userId),
-        // Delete pantry items
-        supabase.from('pantry_items').delete().eq('user_id', userId),
-        // Delete shopping lists
-        supabase.from('shopping_lists').delete().eq('user_id', userId),
-        // Delete user subscriptions
-        supabase.from('user_subscriptions').delete().eq('user_id', userId),
-        // Delete profile data (must be last due to foreign key constraints)
-        supabase.from('profiles').delete().eq('id', userId),
-      ];
-
-      const results = await Promise.allSettled(deletePromises);
-      
-      // Check for errors (ignore profile deletion error if other deletions failed)
-      const errors = results
-        .map((result, index) => {
-          if (result.status === 'rejected') {
-            return { index, error: result.reason };
-          }
-          if (result.status === 'fulfilled' && result.value.error) {
-            return { index, error: result.value.error };
-          }
-          return null;
-        })
-        .filter(Boolean);
-
-      // If profile deletion failed, that's critical
-      const profileResult = results[results.length - 1];
-      if (profileResult.status === 'rejected' || 
-          (profileResult.status === 'fulfilled' && profileResult.value.error)) {
-        throw new Error('Failed to delete account. Please contact support.');
-      }
-
-      // Log non-critical errors but don't fail
-      if (errors.length > 0 && import.meta.env.DEV) {
-        console.warn('Some user data deletion errors (non-critical):', errors);
-      }
-
-      // Note: Auth user deletion requires server-side admin access
-      // The auth user will be automatically cleaned up by Supabase
-      // or can be deleted via a server-side Edge Function if needed
-
-      // Sign out (this will trigger auth cleanup)
-      await signOut();
-
-      toast({
-        title: 'Account deleted',
-        description: 'Your account and all associated data have been permanently deleted',
-      });
-    } catch (error: any) {
-      console.error('Error deleting account:', error);
-      
-      // Track account deletion errors in Sentry
-      if (import.meta.env.PROD && import.meta.env.VITE_SENTRY_DSN) {
-        try {
-          const Sentry = await import('@sentry/react');
-          Sentry.captureException(error, {
-            tags: {
-              error_type: 'account_deletion_failed',
-              user_id: user?.id,
-            },
-            level: 'error',
-          });
-        } catch (sentryError) {
-          // Sentry not available
-        }
-      }
-      
-      toast({
-        title: 'Error deleting account',
-        description: error.message || 'Please try again or contact support',
-        variant: 'destructive',
-      });
-    } finally {
-      setDeleting(false);
-    }
+  const handleDeleteAccount = () => {
+    setDeleteAccountOpen(false);
+    toast({ title: 'Account deletion requires support', description: 'To safely remove your account and stop any billing, follow the contact information in our privacy policy.' });
+    navigate('/privacy');
   };
 
   const handleLogout = async () => {
@@ -551,13 +427,6 @@ const Profile = () => {
 
   return (
     <div className="min-h-screen pb-24 bg-gradient-to-b from-background to-muted/20">
-      {/* Test Premium Mode Warning Banner */}
-      {import.meta.env.DEV && profileData?.is_premium && (
-        <div className="bg-emerald-700 text-white py-3 px-4 text-center font-semibold">
-          ⚠️ TEST PREMIUM MODE ACTIVE - Not a real subscription
-        </div>
-      )}
-
       {/* PROFILE HEADER - Orange Gradient */}
       <div className="relative bg-gradient-to-r from-[#047857] to-[#065f46] text-white py-12 px-4 mb-8">
         <div className="max-w-4xl mx-auto flex items-center gap-4">
@@ -950,24 +819,17 @@ const Profile = () => {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Account?</AlertDialogTitle>
             <AlertDialogDescription>
-              This action cannot be undone. All your recipes, preferences, and data will be permanently deleted.
+              For your protection, account deletion is handled through support so that billing and all account data can be reviewed together.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel >Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleDeleteAccount}
-              disabled={deleting}
+
               className="bg-red-600 hover:bg-red-700"
             >
-              {deleting ? (
-                <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Deleting...
-                </>
-              ) : (
-                'Delete Account'
-              )}
+              Contact Support
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

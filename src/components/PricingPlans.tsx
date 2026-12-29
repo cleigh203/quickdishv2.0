@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { checkout } from "@/utils/stripe";
+import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
@@ -5,12 +8,15 @@ import { useAuth } from "@/contexts/AuthContext";
 export const PricingPlans = () => {
   const { user } = useAuth();
 
-  const handleSubscribe = () => {
-    if (!user) return;
-    
-    // Redirect to Stripe Payment Link with user ID for tracking
-    const paymentLink = `https://buy.stripe.com/28E4gy867eM2gnHdLS3Ru00?client_reference_id=${user.id}`;
-    window.location.href = paymentLink;
+  const { toast } = useToast();
+  const [opening, setOpening] = useState(false);
+  const handleSubscribe = async () => {
+    if (!user) { toast({ title: 'Sign in required', variant: 'destructive' }); return; }
+    if (opening) return;
+    setOpening(true);
+    try { await checkout(); }
+    catch { toast({ title: 'Unable to open checkout', description: 'Please try again or contact support.', variant: 'destructive' }); }
+    finally { setOpening(false); }
   };
 
   return (
@@ -38,7 +44,7 @@ export const PricingPlans = () => {
             <li>Premium features</li>
             <li>Advanced AI tools</li>
           </ul>
-          <Button className="mt-6 w-full" onClick={handleSubscribe}>
+          <Button className="mt-6 w-full" onClick={handleSubscribe} disabled={opening}>
             Subscribe
           </Button>
         </CardContent>

@@ -1,3 +1,4 @@
+import { fail, preflight, readJson, requireAdmin, RequestError } from '../_shared/security.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.7.1';
 
@@ -37,12 +38,12 @@ interface GenerateRequest {
 }
 
 serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders });
-  }
-
+  const early = preflight(req);
+  if (early) return early;
   try {
-    const { category, count, options = {} }: GenerateRequest = await req.json();
+    await requireAdmin(req);
+    const { category, count, options = {} } = await readJson(req, 128 * 1024) as unknown as GenerateRequest;
+    if (!Number.isInteger(count) || count < 1 || count > 20 || !options || typeof options !== 'object') throw new RequestError(400, 'Batch must contain 1–20 recipes');
 
     // Validate category
     if (!VALID_CATEGORIES.includes(category as any)) {
@@ -213,6 +214,7 @@ Return ONLY valid JSON in this exact format (no markdown, no extra text):
 }`;
 
         const aiResponse = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+          signal: AbortSignal.timeout(30000),
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${LOVABLE_API_KEY}`,
@@ -229,8 +231,6 @@ Return ONLY valid JSON in this exact format (no markdown, no extra text):
         });
 
         if (!aiResponse.ok) {
-          const errorText = await aiResponse.text();
-          console.error(`AI API error (${aiResponse.status}):`, errorText);
           
           if (aiResponse.status === 429) {
             errors.push({ recipe: i + 1, error: 'Rate limit exceeded' });
@@ -309,8 +309,8 @@ Return ONLY valid JSON in this exact format (no markdown, no extra text):
           .single();
 
         if (dbError) {
-          console.error('Database error:', dbError);
-          errors.push({ recipe: i + 1, error: `Database error: ${dbError.message}` });
+          console.error('QuickDish operation failed');
+          errors.push({ recipe: i + 1, error: 'Database operation failed' });
           continue;
         }
 
@@ -323,10 +323,10 @@ Return ONLY valid JSON in this exact format (no markdown, no extra text):
         }
 
       } catch (recipeError) {
-        console.error(`Error generating recipe ${i + 1}:`, recipeError);
+        console.error('QuickDish operation failed');
         errors.push({ 
           recipe: i + 1, 
-          error: recipeError instanceof Error ? recipeError.message : 'Unknown error' 
+          error: 'Recipe operation failed'
         });
       }
     }
@@ -344,131 +344,5 @@ Return ONLY valid JSON in this exact format (no markdown, no extra text):
       }
     );
 
-  } catch (error) {
-    console.error('Error in generate-bulk-recipes function:', error);
-    return new Response(
-      JSON.stringify({
-        error: error instanceof Error ? error.message : 'Unknown error',
-      }),
-      {
-        status: 500,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      }
-    );
-  }
+  } catch (error) { return fail(error); }
 });
-
-function validateRecipe(recipe: any, category: string): { valid: boolean; errors: string[] } {
-  const errors: string[] = [];
-
-  // Validate category matches
-  if (recipe.category && recipe.category !== category) {
-    errors.push(`Category mismatch: expected ${category}, got ${recipe.category}`);
-  }
-
-  // Check required fields
-  if (!recipe.name || recipe.name.trim().length === 0) {
-    errors.push('Missing recipe name');
-  }
-
-  if (!recipe.description || recipe.description.trim().length === 0) {
-    errors.push('Missing description');
-  }
-
-  // Category-specific validation
-  switch (category) {
-    case 'Quick and Easy':
-      if (recipe.totalTime > 30) {
-        errors.push(`Quick and Easy must be under 30 minutes (got ${recipe.totalTime})`);
-      }
-      if (recipe.ingredients?.length > 10) {
-        errors.push(`Quick and Easy should have max 10 ingredients (got ${recipe.ingredients.length})`);
-      }
-      break;
-
-    case 'Restaurant Copycats':
-      const restaurantKeywords = ['chipotle', 'panera', 'olive garden', 'chick-fil-a', 'red lobster', 'pf chang', 'texas roadhouse', 'outback', 'applebee', 'cracker barrel'];
-      const hasRestaurant = restaurantKeywords.some(keyword => 
-        recipe.name?.toLowerCase().includes(keyword)
-      );
-      if (!hasRestaurant) {
-        errors.push('Restaurant Copycats must include restaurant name in title');
-      }
-      break;
-
-    case 'Leftover Magic':
-      if (!recipe.name?.toLowerCase().includes('leftover')) {
-        errors.push('Leftover Magic recipes must include "leftover" in name');
-      }
-      break;
-
-    case 'One Pot Wonders':
-      if (!recipe.description?.toLowerCase().includes('one pot') && 
-          !recipe.description?.toLowerCase().includes('single pot')) {
-        errors.push('One Pot Wonders must mention single pot in description');
-      }
-      break;
-
-    case 'Healthy Bowls':
-      if (!recipe.name?.toLowerCase().includes('bowl')) {
-        errors.push('Healthy Bowls must include "bowl" in name');
-      }
-      // Check for balanced macros
-      const nutrition = recipe.nutritionalInfo;
-      if (nutrition) {
-        if (nutrition.protein < 20 || nutrition.protein > 40) {
-          errors.push(`Healthy Bowls should have 20-40g protein (got ${nutrition.protein}g)`);
-        }
-      }
-      break;
-  }
-
-  // Validate ingredients
-  if (!Array.isArray(recipe.ingredients) || recipe.ingredients.length < 5 || recipe.ingredients.length > 15) {
-    errors.push(`Invalid ingredients count: ${recipe.ingredients?.length || 0} (expected 5-15)`);
-  } else {
-    // Check for suspicious spice amounts
-    for (const ing of recipe.ingredients) {
-      const spices = ['cinnamon', 'pepper', 'salt', 'cumin', 'paprika', 'cayenne', 'nutmeg', 'cloves'];
-      const isSpice = spices.some(spice => ing.name?.toLowerCase().includes(spice));
-      
-      if (isSpice && ing.unit === 'cups' && ing.amount > 5) {
-        errors.push(`Suspicious spice amount: ${ing.amount} ${ing.unit} of ${ing.name}`);
-      }
-    }
-  }
-
-  // Validate instructions
-  if (!Array.isArray(recipe.instructions) || recipe.instructions.length < 4 || recipe.instructions.length > 12) {
-    errors.push(`Invalid instructions count: ${recipe.instructions?.length || 0} (expected 4-12)`);
-  }
-
-  // Validate times
-  if (!recipe.prepTime || recipe.prepTime < 1 || recipe.prepTime > 180) {
-    errors.push('Invalid prep time');
-  }
-
-  if (!recipe.cookTime || recipe.cookTime < 1 || recipe.cookTime > 300) {
-    errors.push('Invalid cook time');
-  }
-
-  if (recipe.totalTime !== recipe.prepTime + recipe.cookTime) {
-    errors.push(`Time mismatch: totalTime (${recipe.totalTime}) should equal prepTime (${recipe.prepTime}) + cookTime (${recipe.cookTime})`);
-  }
-
-  // Validate servings
-  if (!recipe.servings || recipe.servings < 1 || recipe.servings > 12) {
-    errors.push('Invalid servings (expected 1-12)');
-  }
-
-  // Validate difficulty
-  const validDifficulties = ['Easy', 'Medium', 'Hard'];
-  if (!validDifficulties.includes(recipe.difficulty)) {
-    errors.push(`Invalid difficulty: ${recipe.difficulty}`);
-  }
-
-  return {
-    valid: errors.length === 0,
-    errors,
-  };
-}

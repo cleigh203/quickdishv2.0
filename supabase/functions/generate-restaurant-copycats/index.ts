@@ -1,3 +1,4 @@
+import { fail, preflight, readJson, requireAdmin, RequestError } from '../_shared/security.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -25,11 +26,10 @@ const RESTAURANT_RECIPES = [
 ];
 
 serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders });
-  }
-
+  const early = preflight(req);
+  if (early) return early;
   try {
+    await requireAdmin(req);
     const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
     const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -85,6 +85,7 @@ CRITICAL REQUIREMENTS:
 - Instructions must reference ingredients like "Add [2 cups flour]"`;
 
         const recipeResponse = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+          signal: AbortSignal.timeout(30000),
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${LOVABLE_API_KEY}`,
@@ -123,6 +124,7 @@ CRITICAL REQUIREMENTS:
         const imagePrompt = `Professional food photography of ${recipe.restaurant} ${recipe.name}. High quality, appetizing, restaurant-style plating, natural lighting, 4K resolution, close-up shot showing texture and details.`;
 
         const imageResponse = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+          signal: AbortSignal.timeout(30000),
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${LOVABLE_API_KEY}`,
@@ -192,10 +194,10 @@ CRITICAL REQUIREMENTS:
         console.log(`✅ Successfully created: ${recipe.restaurant} ${recipe.name}`);
 
       } catch (error) {
-        console.error(`❌ Failed to generate ${recipe.restaurant} ${recipe.name}:`, error);
+        console.error('QuickDish operation failed');
         errors.push({
           recipe: `${recipe.restaurant} ${recipe.name}`,
-          error: error instanceof Error ? error.message : String(error)
+          error: 'Operation could not be completed'
         });
       }
     }
@@ -213,14 +215,5 @@ CRITICAL REQUIREMENTS:
       }
     );
 
-  } catch (error) {
-    console.error('Error in generate-restaurant-copycats:', error);
-    return new Response(
-      JSON.stringify({ error: error instanceof Error ? error.message : String(error) }),
-      {
-        status: 500,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      }
-    );
-  }
+  } catch (error) { return fail(error); }
 });

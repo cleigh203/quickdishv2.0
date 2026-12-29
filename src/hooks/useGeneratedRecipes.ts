@@ -1,61 +1,36 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Recipe } from '@/types/recipe';
 import { useAuth } from '@/contexts/AuthContext';
 
-// Store AI-generated recipes in memory for the session (not in DB)
-const sessionRecipes: Recipe[] = [];
-
 export const useGeneratedRecipes = () => {
-  const [generatedRecipes, setGeneratedRecipes] = useState<Recipe[]>([...sessionRecipes]);
-  const [isLoading, setIsLoading] = useState(true);
   const { user } = useAuth();
-
-  // Add a recipe to the session
+  const userId = user?.id ?? null;
+  const owner = useRef(userId);
+  owner.current = userId;
+  const [state, setState] = useState<{ owner: string | null; recipes: Recipe[] }>({ owner: null, recipes: [] });
+  const [isLoading, setIsLoading] = useState(true);
+  const sequence = useRef(0);
   const addGeneratedRecipe = (recipe: Recipe) => {
-    // Add to session storage
-    sessionRecipes.unshift(recipe);
-    // Update state
-    setGeneratedRecipes([...sessionRecipes]);
+    if (!userId || owner.current !== userId) return;
+    setState(prev => ({ owner: userId, recipes: [recipe, ...(prev.owner === userId ? prev.recipes.filter(r => r.id !== recipe.id) : [])] }));
   };
-
-  useEffect(() => {
-    if (user) {
-      fetchGeneratedRecipes();
-    } else {
-      // Keep session-generated recipes for guests so Favorites can resolve them
-      setGeneratedRecipes([...sessionRecipes]);
-      setIsLoading(false);
-    }
-  }, [user]);
-
   const fetchGeneratedRecipes = async () => {
-    if (!user) {
-      return;
-    }
-
+    const request = ++sequence.current;
+    if (!userId) { setState({ owner: null, recipes: [] }); setIsLoading(false); return; }
     setIsLoading(true);
     try {
-      // Add timeout to prevent hanging
-      const timeoutPromise = new Promise((_, reject) => 
-        setTimeout(() => reject(new Error('Query timeout after 10s')), 10000)
-      );
-      
-      const queryPromise = supabase
-        .from('generated_recipes')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false });
-
-      const { data, error } = await Promise.race([queryPromise, timeoutPromise]) as any;
-
-      if (error) {
-        console.error('Error fetching generated recipes:', error);
-        throw error;
-      }
-
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 10000);
+      let result;
+      try {
+        result = await supabase.from('generated_recipes').select('*').eq('user_id', userId).order('created_at', { ascending: false }).abortSignal(controller.signal);
+      } finally { clearTimeout(timeoutId); }
+      if (owner.current !== userId || sequence.current !== request) return;
+      const { data, error } = result;
+      if (error) throw error;
       // Transform database records to Recipe type
-      const recipes: Recipe[] = (data || []).map((record) => {
+      const recipes: Recipe[] = (data || []).map((record: any) => {
         const isCustomRecipe = record.recipe_id?.startsWith('custom-');
         return {
           id: record.recipe_id,
@@ -77,19 +52,17 @@ export const useGeneratedRecipes = () => {
         };
       });
 
-      setGeneratedRecipes(recipes);
-    } catch (error: any) {
-      console.error('Error fetching generated recipes:', error);
-      setGeneratedRecipes([]);
+      if (owner.current === userId && sequence.current === request) setState({ owner: userId, recipes });
+    } catch {
+      if (owner.current === userId && sequence.current === request) setState({ owner: userId, recipes: [] });
     } finally {
-      setIsLoading(false);
+      if (owner.current === userId && sequence.current === request) setIsLoading(false);
     }
   };
-
-  return {
-    generatedRecipes,
-    isLoading,
-    refetch: fetchGeneratedRecipes,
-    addGeneratedRecipe
-  };
+  useEffect(() => {
+    setState({ owner: userId, recipes: [] });
+    fetchGeneratedRecipes();
+    return () => { sequence.current++; };
+  }, [userId]);
+  return { generatedRecipes: state.owner === userId ? state.recipes : [], isLoading: isLoading || state.owner !== userId, refetch: fetchGeneratedRecipes, addGeneratedRecipe };
 };

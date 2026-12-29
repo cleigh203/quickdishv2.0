@@ -1,40 +1,23 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/contexts/AuthContext';
+import { getVerifiedSubscription } from '@/utils/stripe';
 import { getAiGenerationLimit } from '@/constants/limits';
 
 export const useSubscription = () => {
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
   return useQuery({
-    queryKey: ['subscription'],
+    queryKey: ['subscription', userId],
     queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return { isPremium: false, tier: 'free', userId: null };
-
+      if (!userId) return { isPremium: false, tier: 'free', userId: null };
       try {
-        // Check subscription from profiles table
-        const { data: profile, error } = await supabase
-          .from('profiles')
-          .select('is_premium, subscription_tier')
-          .eq('id', user.id)
-          .single();
-
-        // Gracefully handle missing columns
-        const isPremium = profile?.is_premium || profile?.subscription_tier === 'premium' || false;
-        
-        return {
-          isPremium,
-          tier: isPremium ? 'premium' : 'free',
-          userId: user.id
-        };
-      } catch (error) {
-        console.error('Error checking subscription:', error);
-        return { isPremium: false, tier: 'free', userId: user.id };
-      }
+        const result = await getVerifiedSubscription(userId);
+        return { isPremium: result.isPremium, tier: result.isPremium ? 'premium' : 'free', userId };
+      } catch { return { isPremium: false, tier: 'free', userId }; }
     },
-    retry: 1,
-    staleTime: 5 * 60 * 1000, // Cache for 5 minutes
-    gcTime: 5 * 60 * 1000, // Cache for 5 minutes (formerly cacheTime)
-    refetchOnWindowFocus: false, // Don't refetch on window focus
-    refetchOnMount: false // Don't refetch on mount if data is fresh
+    staleTime: 60 * 1000,
+    refetchOnWindowFocus: true,
   });
 };
 
@@ -49,12 +32,13 @@ export const useAIUsage = (usageType: 'recipe_generation' | 'chat' | 'nutrition'
       try {
         // For recipe generation, check is_premium status and calculate remaining
         if (usageType === 'recipe_generation') {
-          const { data: profile } = await supabase
+          const { data: profile, error } = await supabase
             .from('profiles')
-            .select('ai_generations_used_today, ai_generations_reset_date, subscription_tier, is_premium')
+            .select('ai_generations_used_today, ai_generations_reset_date')
             .eq('id', subscription.userId)
             .single();
 
+          if (error || !profile) throw new Error('Usage unavailable');
           // Get current date
           const today = new Date().toISOString().split('T')[0];
           
@@ -71,7 +55,7 @@ export const useAIUsage = (usageType: 'recipe_generation' | 'chat' | 'nutrition'
           // Check is_premium status from profiles table (preferred over subscription_tier)
           // Explicitly check for boolean true to avoid truthy values
           // CRITICAL: Only treat as premium if is_premium is explicitly true OR subscription_tier is 'premium'
-          const isPremiumUser = profile?.is_premium === true || profile?.subscription_tier === 'premium';
+          const isPremiumUser = subscription.isPremium;
           
           // Calculate limit: FREE = 1, PREMIUM = 5
           // CRITICAL: Use getAiGenerationLimit helper function
@@ -89,12 +73,12 @@ export const useAIUsage = (usageType: 'recipe_generation' | 'chat' | 'nutrition'
 
         // For chat, use ai_chat_usage table
         if (usageType === 'chat') {
-          const limit = subscription.isPremium ? 999999 : 0;
+          const limit = 20;
           
           return {
             count: 0,
             limit,
-            canUse: subscription.isPremium,
+            canUse: true,
             isPremium: subscription.isPremium
           };
         }
@@ -110,8 +94,8 @@ export const useAIUsage = (usageType: 'recipe_generation' | 'chat' | 'nutrition'
         console.error('Error checking AI usage:', error);
         return {
           count: 0,
-          limit: subscription.isPremium ? 999999 : 1,
-          canUse: subscription.isPremium,
+          limit: 0,
+          canUse: false,
           isPremium: subscription.isPremium
         };
       }

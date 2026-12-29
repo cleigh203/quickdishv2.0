@@ -1,3 +1,4 @@
+import { fail, preflight, readJson, requireAdmin, RequestError } from '../_shared/security.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
 const corsHeaders = {
@@ -34,17 +35,17 @@ const dessertPrompts: Record<string, string> = {
 };
 
 serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response(null, { headers: corsHeaders });
-  }
-
+  const early = preflight(req);
+  if (early) return early;
   try {
+    await requireAdmin(req);
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
     if (!LOVABLE_API_KEY) {
       throw new Error("LOVABLE_API_KEY is not configured");
     }
 
-    const { dessertName, index } = await req.json();
+    const { dessertName, index } = await readJson(req, 128 * 1024);
+    if (typeof dessertName !== 'string' || !dessertName.trim() || dessertName.length > 200) throw new RequestError(400, 'Invalid dessert name');
 
     console.log(`Generating image ${index} for: ${dessertName}`);
 
@@ -55,6 +56,7 @@ serve(async (req) => {
     console.log(`Using prompt: ${prompt}`);
 
     const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      signal: AbortSignal.timeout(30000),
       method: "POST",
       headers: {
         "Authorization": `Bearer ${LOVABLE_API_KEY}`,
@@ -73,8 +75,6 @@ serve(async (req) => {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error("Lovable AI error:", errorText);
       
       if (response.status === 429) {
         throw new Error("Rate limit exceeded. Please try again later.");
@@ -105,16 +105,5 @@ serve(async (req) => {
       }
     );
 
-  } catch (error) {
-    console.error("Error in generate-dessert-images:", error);
-    return new Response(
-      JSON.stringify({ 
-        error: error instanceof Error ? error.message : "Unknown error occurred" 
-      }),
-      {
-        status: 500,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
-    );
-  }
+  } catch (error) { return fail(error); }
 });

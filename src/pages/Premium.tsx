@@ -1,3 +1,5 @@
+import { checkout } from "@/utils/stripe";
+import { useToast } from "@/hooks/use-toast";
 import { ArrowLeft, Crown, Check, Sparkles, MessageSquare, FileText, Save, Zap, Star, Shield, HelpCircle } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -11,21 +13,21 @@ const Premium = () => {
   const { user, isPremium } = useAuth();
   const [expandedFaq, setExpandedFaq] = useState<number | null>(null);
 
-  const handleSubscribe = () => {
-    if (!user) {
-      navigate('/signup');
-      return;
-    }
-    
-    // Redirect to Stripe Payment Link with user ID for tracking
-    const paymentLink = `https://buy.stripe.com/28E4gy867eM2gnHdLS3Ru00?client_reference_id=${user.id}`;
-    window.location.href = paymentLink;
+  const { toast } = useToast();
+  const [opening, setOpening] = useState(false);
+  const handleSubscribe = async () => {
+    if (!user) { navigate('/auth'); return; }
+    if (opening) return;
+    setOpening(true);
+    try { await checkout(); }
+    catch { toast({ title: 'Unable to open checkout', description: 'Please try again or contact support.', variant: 'destructive' }); }
+    finally { setOpening(false); }
   };
 
   const faqs = [
     {
       question: "What's included in Premium?",
-      answer: "Premium includes 5 AI recipe generations per day (vs 1 free), unlimited Chef Quinn AI chat, full nutritional information, unlimited recipe saves, PDF export, priority support, and early access to new features."
+      answer: "Premium includes 5 AI recipe generations per day (vs 1 free), Chef Quinn AI chat (20 messages per day), full nutritional information, unlimited recipe saves, PDF export, priority support, and early access to new features."
     },
     {
       question: "Can I cancel anytime?",
@@ -33,7 +35,7 @@ const Premium = () => {
     },
     {
       question: "How do AI generations work?",
-      answer: "AI generations allow you to create custom recipes based on ingredients you have. Free users get 1 generation per day, while Premium users get 5. The counter resets daily at midnight."
+      answer: "AI generations allow you to create custom recipes based on ingredients you have. Free users get 1 generation per day, while Premium users get 5. The counter resets daily at midnight UTC."
     },
     {
       question: "Is my data secure?",
@@ -72,7 +74,7 @@ const Premium = () => {
             <Crown className="w-10 h-10 text-white" />
           </div>
           <h1 className="text-4xl md:text-5xl font-bold mb-4">Upgrade to QuickDish Premium</h1>
-          <p className="text-xl md:text-2xl opacity-90 mb-2">Unlock unlimited AI recipes and premium features</p>
+          <p className="text-xl md:text-2xl opacity-90 mb-2">Unlock more AI recipes and premium features</p>
           <p className="text-lg opacity-80">Get 5x more AI generations, unlimited saves, and exclusive features</p>
         </div>
       </div>
@@ -138,7 +140,7 @@ const Premium = () => {
                   </li>
                   <li className="flex items-start gap-3">
                     <MessageSquare className="w-5 h-5 text-blue-600 mt-0.5 flex-shrink-0" />
-                    <span><strong>Unlimited Chef Quinn AI chat</strong></span>
+                    <span><strong>Chef Quinn AI chat (20 messages per day)</strong></span>
                   </li>
                   <li className="flex items-start gap-3">
                     <FileText className="w-5 h-5 text-green-600 mt-0.5 flex-shrink-0" />
@@ -168,7 +170,7 @@ const Premium = () => {
                 </Button>
               ) : (
                 <Button 
-                  onClick={handleSubscribe}
+                  onClick={handleSubscribe} disabled={opening}
                   className="w-full bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white font-bold py-6 text-lg shadow-lg"
                 >
                   Subscribe Now
@@ -270,7 +272,7 @@ const Premium = () => {
           ) : (
             <div className="space-y-4">
               <Button 
-                onClick={handleSubscribe}
+                onClick={handleSubscribe} disabled={opening}
                 size="lg"
                 className="bg-white text-green-600 hover:bg-gray-100 border-0 px-8 py-6 text-lg font-bold shadow-xl"
               >

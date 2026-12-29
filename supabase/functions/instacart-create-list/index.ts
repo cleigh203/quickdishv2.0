@@ -1,3 +1,4 @@
+import { adminClient, fail, readJson, requireUser, reserveUsage } from '../_shared/security.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
 const corsHeaders = {
@@ -48,8 +49,7 @@ export function buildInstacartRequest(recipe: any) {
   };
   if (isRecipe) { body.ingredients = lines; if (instructions.length) body.instructions = instructions; }
   else { body.link_type = 'shopping_list'; body.line_items = lines; }
-  const image = recipe.image_url || recipe.imageUrl || recipe.image;
-  if (isRecipe && typeof image === 'string' && image.startsWith('https://')) body.image_url = image;
+  // Retailer links do not need client-supplied remote image URLs.
   return { endpoint: isRecipe ? '/idp/v1/products/recipe' : '/idp/v1/products/products_link', body, needsReview, count: lines.length, instructionCount: instructions.length };
 }
 
@@ -68,14 +68,15 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   if (req.method !== 'POST') return json({ error: 'POST required' }, 405);
   try {
-    let payload;
-    try { payload = await req.json(); } catch { return json({ error: 'Invalid request body' }, 400); }
+    const user = await requireUser(req);
+    const payload = await readJson(req, 128 * 1024);
     const request = buildInstacartRequest(payload?.recipe);
     if (!request) return json({ error: 'Provide 1–200 valid grocery ingredients' }, 400);
     const key = Deno.env.get('INSTACART_API_KEY');
     if (!key) return json({ error: 'Retailer integration is not configured' }, 503);
     const base = (Deno.env.get('INSTACART_BASE_URL') || 'https://connect.instacart.com').replace(/\/+$/, '');
     if (base !== 'https://connect.instacart.com' && base !== 'https://connect.dev.instacart.tools') return json({ error: 'Retailer environment is not configured correctly' }, 503);
+    await reserveUsage(adminClient(), user.id, 'grocery');
     const response = await fetch(base + request.endpoint, {
       method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(request.body), signal: AbortSignal.timeout(15000),
@@ -90,8 +91,5 @@ serve(async (req) => {
     const url = attributedInstacartUrl(data?.products_link_url);
     if (!url) return json({ error: 'Retailer returned an invalid link' }, 502);
     return json({ success: true, products_link_url: url, ingredients_count: request.count, instructions_count: request.instructionCount, requires_quantity_review: request.needsReview });
-  } catch {
-    console.error('Instacart link creation did not complete');
-    return json({ error: 'Retailer link is temporarily unavailable. Try again.' }, 502);
-  }
+  } catch (error) { return fail(error); }
 });

@@ -1,3 +1,4 @@
+import { fail, preflight, readJson, requireAdmin, RequestError } from '../_shared/security.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
 const corsHeaders = {
@@ -6,13 +7,13 @@ const corsHeaders = {
 };
 
 serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders });
-  }
-
+  const early = preflight(req);
+  if (early) return early;
   try {
-    const { ingredients } = await req.json();
-    console.log('Generating recipes for ingredients:', ingredients);
+    await requireAdmin(req);
+    const { ingredients } = await readJson(req, 128 * 1024);
+    if (!(typeof ingredients === 'string' && ingredients.trim() && ingredients.length <= 3000) && !(Array.isArray(ingredients) && ingredients.length > 0 && ingredients.length <= 100 && ingredients.every(x => typeof x === 'string' && x.length <= 200))) throw new RequestError(400, 'Invalid ingredients');
+
     
     const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
     if (!LOVABLE_API_KEY) {
@@ -49,6 +50,7 @@ Calculate accurate nutritional information per serving based on USDA nutritional
 Return ONLY the JSON array, no other text.`;
 
     const response = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+      signal: AbortSignal.timeout(30000),
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${LOVABLE_API_KEY}`,
@@ -61,12 +63,11 @@ Return ONLY the JSON array, no other text.`;
           { role: 'user', content: userPrompt }
         ],
         temperature: 0.8,
+        max_tokens: 6000,
       }),
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error('AI gateway error:', response.status, errorText);
       
       if (response.status === 429) {
         return new Response(
@@ -87,7 +88,7 @@ Return ONLY the JSON array, no other text.`;
 
     const data = await response.json();
     const content = data.choices[0].message.content;
-    console.log('AI response content:', content);
+
 
     // Parse the JSON response
     let recipes;
@@ -97,7 +98,7 @@ Return ONLY the JSON array, no other text.`;
       const jsonString = jsonMatch ? jsonMatch[1] : content;
       recipes = JSON.parse(jsonString.trim());
     } catch (parseError) {
-      console.error('JSON parse error:', parseError, 'Content:', content);
+      console.error('QuickDish operation failed');
       throw new Error('Failed to parse AI response as JSON');
     }
 
@@ -108,11 +109,5 @@ Return ONLY the JSON array, no other text.`;
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
 
-  } catch (error: any) {
-    console.error('Error in generate-recipes function:', error);
-    return new Response(
-      JSON.stringify({ error: error.message || 'Failed to generate recipes' }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    );
-  }
+  } catch (error) { return fail(error); }
 });

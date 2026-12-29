@@ -77,7 +77,6 @@ export const RecipeAIChatDialog: React.FC<RecipeAIChatDialogProps> = ({ recipe, 
             servings: recipe.servings,
             difficulty: recipe.difficulty
           },
-          userId: user?.id
         },
         headers
       });

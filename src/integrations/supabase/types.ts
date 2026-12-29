@@ -186,6 +186,11 @@ export type Database = {
       }
       profiles: {
         Row: {
+          ai_generations_used_today: number
+          ai_generations_reset_date: string | null
+          subscription_tier: string | null
+          subscription_status: string | null
+          stripe_customer_id: string | null
           ai_generations_today: number | null
           avatar_url: string | null
           created_at: string
@@ -203,6 +208,11 @@ export type Database = {
           theme_preference: string | null
         }
         Insert: {
+          ai_generations_used_today?: number
+          ai_generations_reset_date?: string | null
+          subscription_tier?: string | null
+          subscription_status?: string | null
+          stripe_customer_id?: string | null
           ai_generations_today?: number | null
           avatar_url?: string | null
           created_at?: string
@@ -220,6 +230,11 @@ export type Database = {
           theme_preference?: string | null
         }
         Update: {
+          ai_generations_used_today?: number
+          ai_generations_reset_date?: string | null
+          subscription_tier?: string | null
+          subscription_status?: string | null
+          stripe_customer_id?: string | null
           ai_generations_today?: number | null
           avatar_url?: string | null
           created_at?: string
@@ -448,6 +463,8 @@ export type Database = {
       }
       user_subscriptions: {
         Row: {
+          billing_verified_at: string | null
+          billing_observed_at: string | null
           created_at: string
           id: string
           stripe_customer_id: string | null
@@ -459,6 +476,8 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          billing_verified_at?: string | null
+          billing_observed_at?: string | null
           created_at?: string
           id?: string
           stripe_customer_id?: string | null
@@ -470,6 +489,8 @@ export type Database = {
           user_id: string
         }
         Update: {
+          billing_verified_at?: string | null
+          billing_observed_at?: string | null
           created_at?: string
           id?: string
           stripe_customer_id?: string | null

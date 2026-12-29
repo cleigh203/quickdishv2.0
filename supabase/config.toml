@@ -50,3 +50,11 @@ verify_jwt = true
 
 [functions.batch-generate-images]
 verify_jwt = false
+[functions.create-portal-session]
+verify_jwt = false
+
+[functions.instacart-create-list]
+verify_jwt = false
+
+[functions.stripe-webhook]
+verify_jwt = false

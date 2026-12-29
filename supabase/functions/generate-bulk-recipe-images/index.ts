@@ -1,3 +1,4 @@
+import { fail, preflight, readJson, requireAdmin, RequestError } from '../_shared/security.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
 const corsHeaders = {
@@ -6,12 +7,12 @@ const corsHeaders = {
 };
 
 serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders });
-  }
-
+  const early = preflight(req);
+  if (early) return early;
   try {
-    const { recipes } = await req.json();
+    await requireAdmin(req);
+    const { recipes } = await readJson(req, 128 * 1024);
+    if (!Array.isArray(recipes) || !recipes.length || recipes.length > 20 || recipes.some(x => !x || typeof x.name !== 'string' || x.name.length > 200)) throw new RequestError(400, 'Batch must contain 1–20 valid recipes');
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
 
     if (!LOVABLE_API_KEY) {
@@ -30,6 +31,7 @@ top-down or 45-degree angle view. Ultra realistic, magazine-quality food photogr
 
       try {
         const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+          signal: AbortSignal.timeout(30000),
           method: "POST",
           headers: {
             Authorization: `Bearer ${LOVABLE_API_KEY}`,
@@ -48,8 +50,6 @@ top-down or 45-degree angle view. Ultra realistic, magazine-quality food photogr
         });
 
         if (!response.ok) {
-          const errorText = await response.text();
-          console.error(`Error generating image for ${recipe.name}:`, errorText);
           continue;
         }
 
@@ -66,7 +66,7 @@ top-down or 45-degree angle view. Ultra realistic, magazine-quality food photogr
         // Small delay to avoid rate limiting
         await new Promise(resolve => setTimeout(resolve, 1000));
       } catch (error) {
-        console.error(`Failed to generate image for ${recipe.name}:`, error);
+        console.error('QuickDish operation failed');
       }
     }
 
@@ -80,15 +80,5 @@ top-down or 45-degree angle view. Ultra realistic, magazine-quality food photogr
         headers: { ...corsHeaders, 'Content-Type': 'application/json' }
       }
     );
-  } catch (error) {
-    console.error('Error:', error);
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    return new Response(
-      JSON.stringify({ error: errorMessage }),
-      { 
-        status: 500,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-      }
-    );
-  }
+  } catch (error) { return fail(error); }
 });

@@ -1,3 +1,4 @@
+import { fail, preflight, readJson, requireAdmin, RequestError } from '../_shared/security.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
 const corsHeaders = {
@@ -6,11 +7,10 @@ const corsHeaders = {
 };
 
 serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response(null, { headers: corsHeaders });
-  }
-
+  const early = preflight(req);
+  if (early) return early;
   try {
+    await requireAdmin(req);
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
     if (!LOVABLE_API_KEY) {
       throw new Error("LOVABLE_API_KEY is not configured");
@@ -20,6 +20,7 @@ serve(async (req) => {
 
     // Generate recipe data using Gemini
     const recipeResponse = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      signal: AbortSignal.timeout(30000),
       method: "POST",
       headers: {
         Authorization: `Bearer ${LOVABLE_API_KEY}`,
@@ -74,8 +75,6 @@ Include popular desserts like: Tiramisu, Cheesecake, Brownies, Macarons, Crème 
     });
 
     if (!recipeResponse.ok) {
-      const errorText = await recipeResponse.text();
-      console.error("Recipe generation error:", errorText);
       throw new Error(`Recipe generation failed: ${recipeResponse.status}`);
     }
 
@@ -89,7 +88,7 @@ Include popular desserts like: Tiramisu, Cheesecake, Brownies, Macarons, Crème 
       const cleanedText = recipeText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
       recipes = JSON.parse(cleanedText);
     } catch (e) {
-      console.error("JSON parse error:", e);
+      console.error('QuickDish operation failed');
       console.error("Received text:", recipeText);
       throw new Error("Failed to parse recipe JSON");
     }
@@ -104,6 +103,7 @@ Include popular desserts like: Tiramisu, Cheesecake, Brownies, Macarons, Crème 
 
       try {
         const imageResponse = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+          signal: AbortSignal.timeout(30000),
           method: "POST",
           headers: {
             Authorization: `Bearer ${LOVABLE_API_KEY}`,
@@ -150,7 +150,7 @@ Include popular desserts like: Tiramisu, Cheesecake, Brownies, Macarons, Crème 
           await new Promise(resolve => setTimeout(resolve, 1000));
         }
       } catch (error) {
-        console.error(`Error generating image for ${recipe.name}:`, error);
+        console.error('QuickDish operation failed');
         recipesWithImages.push({
           ...recipe,
           imageBase64: null
@@ -164,16 +164,5 @@ Include popular desserts like: Tiramisu, Cheesecake, Brownies, Macarons, Crème 
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
 
-  } catch (error) {
-    console.error("Error in generate-dessert-recipes:", error);
-    return new Response(
-      JSON.stringify({ 
-        error: error instanceof Error ? error.message : "Unknown error occurred" 
-      }),
-      {
-        status: 500,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
-    );
-  }
+  } catch (error) { return fail(error); }
 });

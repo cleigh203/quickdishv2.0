@@ -1,3 +1,4 @@
+import { fail, preflight, readJson, requireAdmin, RequestError } from '../_shared/security.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.4";
 
@@ -7,12 +8,12 @@ const corsHeaders = {
 };
 
 serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders });
-  }
-
+  const early = preflight(req);
+  if (early) return early;
   try {
-    const { recipeNames } = await req.json();
+    await requireAdmin(req);
+    const { recipeNames } = await readJson(req, 128 * 1024);
+    if (!Array.isArray(recipeNames) || !recipeNames.length || recipeNames.length > 20 || recipeNames.some(x => typeof x !== 'string' || !x.trim() || x.length > 200)) throw new RequestError(400, 'Batch must contain 1–20 valid entries');
     
     const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
     const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
@@ -50,6 +51,7 @@ serve(async (req) => {
 
         console.log(`Generating image with Gemini...`);
         const aiResponse = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+          signal: AbortSignal.timeout(30000),
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${LOVABLE_API_KEY}`,
@@ -68,8 +70,8 @@ serve(async (req) => {
         });
 
         if (!aiResponse.ok) {
-          const errorText = await aiResponse.text();
-          throw new Error(`Gemini API error: ${aiResponse.status} - ${errorText}`);
+
+          throw new Error(`Gemini API error: ${aiResponse.status} - `);
         }
 
         const aiData = await aiResponse.json();
@@ -106,11 +108,11 @@ serve(async (req) => {
         await new Promise(resolve => setTimeout(resolve, 2000));
 
       } catch (error) {
-        console.error(`Failed to process ${recipeName}:`, error);
+        console.error('QuickDish operation failed');
         results.push({ 
           recipeName, 
           success: false, 
-          error: error instanceof Error ? error.message : 'Unknown error'
+          error: 'Operation could not be completed'
         });
       }
     }
@@ -127,14 +129,5 @@ serve(async (req) => {
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
 
-  } catch (error) {
-    console.error('Function error:', error);
-    return new Response(
-      JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }),
-      { 
-        status: 500,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-      }
-    );
-  }
+  } catch (error) { return fail(error); }
 });
