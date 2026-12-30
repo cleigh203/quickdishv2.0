@@ -1,5 +1,6 @@
 import { verifiedPremium } from '@/utils/stripe';
-import { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { handleSupabaseError } from '@/utils/errorHandling';
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { useAIUsage } from '@/hooks/useSubscription';
 import { User, ChefHat, Settings, Package, LogOut, Edit, Lock, Trash2, Loader2, Heart, Crown, HelpCircle, Palette, Mail, Calendar, Target, Download, AlertCircle } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -39,12 +40,22 @@ interface ProfileData {
   learning_goals: string[] | null;
   is_premium: boolean;
   pantry_items?: string[] | null;
-  has_completed_onboarding: boolean;
+  has_completed_onboarding: boolean | null;
   theme_preference: string | null;
   free_generations_used_today?: number | null;
 }
 
+interface InstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+// Remount the entire account-private UI, including dialogs, on identity changes.
 const Profile = () => {
+  const { user } = useAuth();
+  return <ProfileAccount key={user?.id ?? 'guest'} />;
+};
+const ProfileAccount = () => {
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -60,159 +71,72 @@ const Profile = () => {
   const [error, setError] = useState<string | null>(null);
 
 
-  const [pantryItems, setPantryItems] = useState<string[] | null>(null);
-  const [loadingPantry, setLoadingPantry] = useState(false);
   const [resetCountdown, setResetCountdown] = useState<string>("");
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+  const [deferredPrompt, setDeferredPrompt] = useState<InstallPromptEvent | null>(null);
   const [showInstallButton, setShowInstallButton] = useState(false);
   const [isNativeApp, setIsNativeApp] = useState(false);
 
   const recipes = recipeStorage.getRecipes();
   const { savedRecipes } = useSavedRecipes();
   const { shoppingList } = useShoppingList();
-  const { fetchPantryItems } = usePantryItems();
+  const { fetchPantryItems, loading: loadingPantry } = usePantryItems();
   const [pantryCount, setPantryCount] = useState(0);
   const { data: aiUsage, refetch: refetchAIUsage } = useAIUsage('recipe_generation');
 
   // Scroll restoration - ensures main pages start at top
 
-  const profileOwner = useRef(user?.id);
-  profileOwner.current = user?.id;
-  // Fetch profile data
-  const fetchProfile = async () => {
-    if (!user) {
-      setLoading(false);
-      return;
-    }
-
-    try {
-      // Fetch profile data (without sensitive payment info)
-      const { data: profileData, error: profileError } = await supabase
-        .from('profiles')
-        .select('id, display_name, avatar_url, dietary_preferences, skill_level, favorite_cuisines, learning_goals, is_premium, theme_preference, has_completed_onboarding, created_at')
-        .eq('id', user.id)
-        .single();
-      if (profileOwner.current !== user.id) return;
-
-      // Handle missing profile gracefully (profile might not exist yet for new users)
-      if (profileError) {
-        // If profile doesn't exist, create a default profile
-        if (profileError.code === 'PGRST116' || profileError.message?.includes('No rows returned')) {
-          // Profile doesn't exist - this is ok for new users
-          // Set default profile data
-          setProfileData({
-            display_name: user.email?.split('@')[0] || null,
-            avatar_url: null,
-            dietary_preferences: null,
-            skill_level: null,
-            favorite_cuisines: null,
-            learning_goals: null,
-            is_premium: false,
-            pantry_items: null,
-            has_completed_onboarding: false,
-            theme_preference: null,
-            free_generations_used_today: 0,
-          });
-
-          setLoading(false);
-          return;
-        }
-        // For other errors, throw to be caught below
-        throw profileError;
-      }
-
-      // Fetch subscription data separately (more secure)
-      const { data: subscriptionData } = await supabase
-        .from('user_subscriptions')
-        .select('stripe_customer_id, stripe_subscription_id, subscription_status, stripe_product_id, billing_verified_at, subscription_end_date')
-        .eq('user_id', user.id)
-        .maybeSingle();
-      if (profileOwner.current !== user.id) return;
-
-      // Combine data for ProfileData type
-      const combinedData = {
-        ...profileData,
-        is_premium: verifiedPremium(subscriptionData),
-        stripe_customer_id: subscriptionData?.stripe_customer_id || null,
-        stripe_subscription_id: subscriptionData?.stripe_subscription_id || null,
-        subscription_status: subscriptionData?.subscription_status || null,
-        stripe_product_id: subscriptionData?.stripe_product_id || null,
-      };
-
-              setProfileData(combinedData as ProfileData);
-      setSubscriptionEnd(subscriptionData?.billing_verified_at ? subscriptionData.subscription_end_date : null);
-        // Update premium status from database
-
-        
-        // Subscription data is already in profiles table, no need to call Edge Function
-        // Removed check-subscription Edge Function call - subscription data comes from profiles table via webhooks
-        // setSubscriptionEnd(null); // Subscription end date not available in profiles table yet
-        
-        // Refetch AI usage to update generation counter with correct premium status
-        refetchAIUsage();
-    } catch (error: any) {
-      if (profileOwner.current !== user.id) return;
-      // Only log in dev mode or if it's a real error (not just missing profile)
-      if (import.meta.env.DEV || (error.code !== 'PGRST116' && !error.message?.includes('No rows returned'))) {
-        console.error('Error fetching profile:', error);
-      }
-      // Set a user-friendly error message
-      if (error.code !== 'PGRST116' && !error.message?.includes('No rows returned')) {
-        setError(error.message || 'Failed to load profile');
-      } else {
-        // Profile doesn't exist - set default values
-        setProfileData({
-          display_name: user?.email?.split('@')[0] || null,
-          avatar_url: null,
-          dietary_preferences: null,
-          skill_level: null,
-          favorite_cuisines: null,
-          learning_goals: null,
-          is_premium: false,
-          pantry_items: null,
-          has_completed_onboarding: false,
-          theme_preference: null,
-          free_generations_used_today: 0,
-        });
-
-      }
-    } finally {
-      if (profileOwner.current === user.id) setLoading(false);
-    }
-  };
-
+  const userId = user?.id ?? null;
+  const displayName = user?.email?.split('@')[0] ?? null;
+  const active = useRef(false);
+  const read = useRef<AbortController | null>(null);
   useEffect(() => {
-    setProfileData(null);
-    setSubscriptionEnd(null);
+    active.current = true;
+    return () => { active.current = false; read.current?.abort(); read.current = null; };
+  }, []);
+  const fetchProfile = useCallback(async () => {
+    if (!userId || !active.current) { setLoading(false); return; }
+    read.current?.abort();
+    const controller = new AbortController();
+    read.current = controller;
+    const current = () => active.current && read.current === controller;
+    const timer = setTimeout(() => controller.abort(), 10000);
     setLoading(true);
-    fetchProfile();
-  }, [user?.id]);
-
-  // Handle Stripe success redirect with query params
-  useEffect(() => {
-    const status = searchParams.get('status');
-    if (status === 'success') {
-      toast({
-        title: "Payment submitted for verification",
-        description: "Your subscription status will update when billing is verified.",
-        duration: 5000,
-      });
-      // Clean up URL
-      window.history.replaceState({}, '', '/profile');
-      // Refetch profile to update premium status
-      if (user) {
-        fetchProfile();
-      }
+    setError(null);
+    try {
+      const [profile, subscription] = await Promise.all([
+        supabase.from('profiles').select('display_name, avatar_url, dietary_preferences, skill_level, favorite_cuisines, learning_goals, theme_preference, has_completed_onboarding').eq('id', userId).abortSignal(controller.signal).maybeSingle(),
+        supabase.from('user_subscriptions').select('subscription_status, billing_verified_at, subscription_end_date').eq('user_id', userId).abortSignal(controller.signal).maybeSingle(),
+      ]);
+      if (!current()) return;
+      if (controller.signal.aborted) throw new Error('Request timed out');
+      if (profile.error) throw profile.error;
+      if (subscription.error) throw subscription.error;
+      setProfileData({ ...(profile.data ?? { display_name: displayName, avatar_url: null, dietary_preferences: null, skill_level: null, favorite_cuisines: null, learning_goals: null, has_completed_onboarding: false, theme_preference: null }), is_premium: verifiedPremium(subscription.data) });
+      setSubscriptionEnd(subscription.data?.billing_verified_at ? subscription.data.subscription_end_date : null);
+      void refetchAIUsage();
+    } catch (err) {
+      if (current()) { setProfileData(null); setSubscriptionEnd(null); setError(controller.signal.aborted ? 'Profile request timed out. Please try again.' : handleSupabaseError(err).description); }
+    } finally {
+      clearTimeout(timer);
+      if (current()) { read.current = null; setLoading(false); }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, toast, user]);
+  }, [userId, displayName, refetchAIUsage]);
+  useEffect(() => { void fetchProfile(); }, [fetchProfile]);
 
-  // Live timer until local midnight
+  // Checkout redirects are not proof of payment.
+  useEffect(() => {
+    if (searchParams.get('status') !== 'success') return;
+    toast({ title: 'Payment submitted for verification', description: 'Your subscription status will update when billing is verified.', duration: 5000 });
+    window.history.replaceState({}, '', '/profile');
+    if (userId) void fetchProfile();
+  }, [searchParams, toast, userId, fetchProfile]);
+
+  // Match the server quota reset at UTC midnight
   useEffect(() => {
     const update = () => {
       const now = new Date();
       const midnight = new Date(now);
-      midnight.setHours(24, 0, 0, 0);
+      midnight.setUTCHours(24, 0, 0, 0);
       const diff = Math.max(0, midnight.getTime() - now.getTime());
       const h = Math.floor(diff / 3600000);
       const m = Math.floor((diff % 3600000) / 60000);
@@ -223,85 +147,36 @@ const Profile = () => {
     return () => clearInterval(id);
   }, []);
 
-  // Load pantry count on mount
   useEffect(() => {
-    const loadInitialPantryCount = async () => {
-      if (!user) return;
-      
-      try {
-        const items = await fetchPantryItems();
-        setPantryCount(items.length);
-      } catch (error) {
-        console.error('Error loading initial pantry count:', error);
-        setPantryCount(0);
-      }
-    };
-    
-    loadInitialPantryCount();
-  }, [user, fetchPantryItems]);
+    let current = true;
+    if (userId) void fetchPantryItems().then(items => { if (current) setPantryCount(items.length); });
+    return () => { current = false; };
+  }, [userId, fetchPantryItems]);
 
-  // Listen for PWA install prompt (only on web, not native apps)
   useEffect(() => {
-    // Check if running as native app - don't show install prompt
-    const checkNative = async () => {
-      try {
-        const { Capacitor } = await import('@capacitor/core');
-        if (Capacitor.isNativePlatform()) {
-          setIsNativeApp(true);
-          setShowInstallButton(false);
-          return;
-        }
-      } catch {
-        // Capacitor not available, continue with web check
-      }
-      
-      const handler = (e: any) => {
-        e.preventDefault();
-        setDeferredPrompt(e);
-        setShowInstallButton(true);
-      };
-      
-      window.addEventListener('beforeinstallprompt', handler);
-      
-      // Check if already installed
-      if (window.matchMedia('(display-mode: standalone)').matches) {
-        setShowInstallButton(false);
-      }
-      
-      return () => window.removeEventListener('beforeinstallprompt', handler);
+    let current = true;
+    const handler = (event: Event) => {
+      if (!current) return;
+      event.preventDefault();
+      setDeferredPrompt(event as InstallPromptEvent);
+      setShowInstallButton(true);
     };
-    
-    checkNative();
+    void import('@capacitor/core').then(({ Capacitor }) => {
+      if (!current) return;
+      if (Capacitor.isNativePlatform()) { setIsNativeApp(true); setShowInstallButton(false); return; }
+      if (!window.matchMedia('(display-mode: standalone)').matches) window.addEventListener('beforeinstallprompt', handler);
+    }).catch(() => { if (current && !window.matchMedia('(display-mode: standalone)').matches) window.addEventListener('beforeinstallprompt', handler); });
+    return () => { current = false; window.removeEventListener('beforeinstallprompt', handler); };
   }, []);
 
-  const loadPantryItems = async () => {
-    // If already loaded, don't refetch
-    if (pantryItems !== null || !user) return;
-
-    setLoadingPantry(true);
-    try {
-      const items = await fetchPantryItems();
-      setPantryItems(items.map(item => item.name));
-      setPantryCount(items.length);
-    } catch (error: any) {
-      console.error('Error loading pantry items:', error);
-      setPantryItems([]);
-      setPantryCount(0);
-    } finally {
-      setLoadingPantry(false);
-    }
-  };
-
-  const handlePantryClick = () => {
-    loadPantryItems();
-    navigate('/pantry');
-  };
+  const handlePantryClick = () => navigate('/pantry');
 
   const handleInstallApp = async () => {
     if (deferredPrompt) {
       // PWA install prompt is available, show it
-      deferredPrompt.prompt();
+      await deferredPrompt.prompt();
       const { outcome } = await deferredPrompt.userChoice;
+      if (!active.current) return;
       
       if (outcome === 'accepted') {
         toast({
@@ -330,15 +205,17 @@ const Profile = () => {
       });
 
       if (error) throw error;
+      if (!active.current) return;
 
       toast({
         title: 'Password reset email sent',
         description: 'Check your email for the password reset link',
       });
-    } catch (error: any) {
+    } catch (error) {
+      if (!active.current) return;
       toast({
         title: 'Error',
-        description: error.message,
+        description: handleSupabaseError(error).description,
         variant: 'destructive',
       });
     }
@@ -365,11 +242,7 @@ const Profile = () => {
     }
   };
 
-    const handleSubscriptionCanceled = async () => {
-      await fetchProfile();
-      // Refetch AI usage to update generation counter immediately
-      refetchAIUsage();
-    };
+  const handleSubscriptionCanceled = fetchProfile;
 
   if (!user) {
     return (
@@ -588,7 +461,7 @@ const Profile = () => {
                 </Button>
                 
                 <div className="text-xs text-center text-gray-500">
-                  Resets in: <span className="font-semibold text-gray-700">{resetCountdown}</span>
+                  Resets at UTC midnight in: <span className="font-semibold text-gray-700">{resetCountdown}</span>
                 </div>
               </CardContent>
             </Card>
@@ -608,9 +481,9 @@ const Profile = () => {
                 </div>
               </div>
               <div className="text-sm text-emerald-900">
-                <div>Premium: {aiUsage ? `${aiUsage.limit - (aiUsage.count || 0)} AI generation${(aiUsage.limit - (aiUsage.count || 0)) !== 1 ? 's' : ''} left today` : 'Loading...'}</div>
+                <div>Premium: {aiUsage ? `${Math.max(0, aiUsage.limit - (aiUsage.count || 0))} AI generation${(Math.max(0, aiUsage.limit - (aiUsage.count || 0))) !== 1 ? 's' : ''} left today` : 'Loading...'}</div>
               </div>
-              <div className="text-sm text-emerald-900">Resets in: <span className="font-semibold">{resetCountdown}</span></div>
+              <div className="text-sm text-emerald-900">Resets at UTC midnight in: <span className="font-semibold">{resetCountdown}</span></div>
             </CardContent>
           </Card>
         )}

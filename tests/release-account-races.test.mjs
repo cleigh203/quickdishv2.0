@@ -378,3 +378,57 @@ test('meal completion invokes precisely one transactional RPC and never confirms
     assert.equal(h.render(useMealPlan).mealPlans[0].id,'current'); assert.equal(notices.filter(n=>n.title==='Marked as cooked!').length,0);
   } finally { h.unmount(); }
 });
+
+test('pantry coalesces duplicate reads, clears stale requests and never returns another account cache', async () => {
+  const h = harness(), db = databaseMock(); let user = { id: 'A' };
+  const { usePantryItems } = await load('src/hooks/usePantryItems.ts', { react: h.react, '@/contexts/AuthContext': { useAuth: () => ({ user }) }, '@/integrations/supabase/client': { supabase: db.supabase } });
+  try {
+    const a = h.render(usePantryItems);
+    const first = a.fetchPantryItems(), duplicate = a.fetchPantryItems(); await tick();
+    assert.equal(db.pending.length, 1); assert.equal(db.pending[0].filters.id, 'A');
+    db.pending[0].resolve({ data: { pantry_items: ['onion', '', null] }, error: null });
+    assert.deepEqual((await first).map(x => x.name), ['onion']);
+    assert.deepEqual((await duplicate).map(x => x.name), ['onion']);
+    assert.deepEqual((await a.fetchPantryItems()).map(x => x.name), ['onion']);
+    a.clearCache(); const late = a.fetchPantryItems(); await tick();
+    user = { id: 'B' }; const b = h.render(usePantryItems);
+    const bFetch = b.fetchPantryItems(); await tick();
+    assert.equal(db.pending[1].signal.aborted, true);
+    db.pending[1].resolve({ data: { pantry_items: ['private A'] }, error: null });
+    assert.deepEqual(await late, []); assert.deepEqual(await a.fetchPantryItems(), []);
+    db.pending[2].resolve({ data: { pantry_items: ['rice'] }, error: null });
+    assert.deepEqual((await bFetch).map(x => x.name), ['rice']);
+    user = { id: 'A' }; const again = h.render(usePantryItems);
+    const now = again.fetchPantryItems(); await tick();
+    assert.equal(db.pending.length, 4); assert.deepEqual(await a.fetchPantryItems(), []);
+    db.pending[3].resolve({ data: { pantry_items: [] }, error: null }); assert.deepEqual(await now, []);
+    again.clearCache(); const invalidated = again.fetchPantryItems(); await tick(); again.clearCache();
+    db.pending[4].resolve({ data: { pantry_items: ['stale'] }, error: null }); assert.deepEqual(await invalidated, []);
+  } finally { h.unmount(); }
+});
+test('role lookup fails closed, clears admin immediately on account change and rejects an A-B-A race', async () => {
+  const h = harness(), db = databaseMock(); let user = { id: 'A' };
+  const { useUserRole } = await load('src/hooks/useUserRole.ts', { react: h.react, '@/contexts/AuthContext': { useAuth: () => ({ user }) }, '@/integrations/supabase/client': { supabase: db.supabase } });
+  try {
+    assert.equal(h.render(useUserRole).isAdmin, false); await tick();
+    db.pending[0].resolve({ data: [{ role: 'user' }, { role: 'admin' }], error: null }); await tick();
+    assert.equal(h.render(useUserRole).isAdmin, true);
+    user = { id: 'B' }; assert.equal(h.render(useUserRole).isAdmin, false); await tick();
+    user = { id: 'A' }; assert.equal(h.render(useUserRole).isAdmin, false); await tick();
+    assert.equal(db.pending[1].signal.aborted, true);
+    db.pending[1].resolve({ data: [{ role: 'admin' }], error: null }); await tick();
+    assert.equal(h.render(useUserRole).isAdmin, false);
+    db.pending[2].resolve({ data: null, error: { message: 'denied' } }); await tick();
+    assert.equal(h.render(useUserRole).role, null);
+    user = null; assert.equal(h.render(useUserRole).role, null);
+  } finally { h.unmount(); }
+});
+test('default pantry seeding is an atomic conditional update, never a refill of an empty pantry', async () => {
+  const { initializeDefaultPantryItems, DEFAULT_PANTRY_ITEMS } = await load('src/utils/defaultPantryItems.ts');
+  let rows = { A: { id: 'A', pantry_items: [], pantry_details: null }, B: { id: 'B', pantry_items: null, pantry_details: [{ name: 'rice', quantity: 0 }] }, C: { id: 'C', pantry_items: null, pantry_details: null } };
+  const db = { from(table) { assert.equal(table, 'profiles'); const conditions = {}; let patch; return { update(values) { patch = values; return this; }, eq(key, value) { conditions[key] = value; return this; }, is(key, value) { conditions[key] = value; return this; }, select() { return this; }, async maybeSingle() { const row = rows[conditions.id]; if (!row || !Object.entries(conditions).every(([key,value]) => row[key] === value)) return { data: null, error: null }; Object.assign(row, patch); return { data: { id: row.id }, error: null }; } }; } };
+  assert.equal(await initializeDefaultPantryItems('A', db), false); assert.deepEqual(rows.A.pantry_items, []);
+  assert.equal(await initializeDefaultPantryItems('B', db), false); assert.equal(rows.B.pantry_items, null);
+  assert.equal(await initializeDefaultPantryItems('C', db), true); assert.deepEqual(rows.C.pantry_items, DEFAULT_PANTRY_ITEMS);
+  assert.equal(await initializeDefaultPantryItems('C', db), false);
+});

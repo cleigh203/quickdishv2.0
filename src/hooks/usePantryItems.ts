@@ -1,101 +1,59 @@
-import { useState, useCallback, useRef } from "react";
-import { useAuth } from "@/contexts/AuthContext";
-import { supabase } from "@/integrations/supabase/client";
-import { PantryItem } from "@/types/pantry";
+import { useState, useCallback, useRef, useEffect } from 'react';
+import { useAuth } from '@/contexts/AuthContext';
+import { supabase } from '@/integrations/supabase/client';
+import type { PantryItem } from '@/types/pantry';
 
-const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
-
-interface PantryCache {
-  items: PantryItem[];
-  timestamp: number;
-}
+const CACHE_DURATION = 5 * 60 * 1000;
+type Cache = { items: PantryItem[]; timestamp: number };
+type Request = { controller: AbortController; promise: Promise<PantryItem[]> };
+const newScope = (owner: string | null) => ({ owner, lifecycle: null as object | null, cache: null as Cache | null, request: null as Request | null });
 
 export const usePantryItems = () => {
   const { user } = useAuth();
-  const [loading, setLoading] = useState(false);
-  const cacheRef = useRef<PantryCache | null>(null);
-  const fetchInProgressRef = useRef(false);
-
+  const owner = user?.id ?? null;
+  const ref = useRef(newScope(owner));
+  if (ref.current.owner !== owner) ref.current = newScope(owner);
+  const scope = ref.current;
+  const [state, setState] = useState({ scope, loading: false });
+  const current = useCallback((lifecycle: object | null) => Boolean(lifecycle && ref.current === scope && scope.lifecycle === lifecycle), [scope]);
+  useEffect(() => {
+    const lifecycle = {};
+    scope.lifecycle = lifecycle;
+    return () => { scope.lifecycle = null; scope.request?.controller.abort(); scope.request = null; scope.cache = null; };
+  }, [scope]);
   const fetchPantryItems = useCallback(async (): Promise<PantryItem[]> => {
-    // Prevent duplicate simultaneous requests
-    if (fetchInProgressRef.current) {
-      return cacheRef.current?.items || [];
-    }
-    if (!user) {
-      return [];
-    }
-
-    // Check cache first
-    const now = Date.now();
-    if (cacheRef.current && (now - cacheRef.current.timestamp) < CACHE_DURATION) {
-      return cacheRef.current.items;
-    }
-
-    // Fetch from Supabase
-    setLoading(true);
-    fetchInProgressRef.current = true;
-    
-    try {
-      // Add 3-second timeout (pantry is less critical)
-      const timeoutPromise = new Promise<never>((_, reject) => 
-        setTimeout(() => reject(new Error('Request timed out')), 3000)
-      );
-
-      const fetchPromise = supabase
-        .from('profiles')
-        .select('pantry_items')
-        .eq('id', user.id)
-        .single();
-
-      const { data, error } = await Promise.race([fetchPromise, timeoutPromise]);
-
-      if (error) {
-        // Only log if it's not a "not found" error (profile might not exist yet)
-        if (error.code !== 'PGRST116' && !error.message?.includes('No rows returned')) {
-          if (import.meta.env.DEV) {
-            console.error('Error fetching pantry items:', error);
-          }
-        }
-        // Return empty array if profile fetch fails
-        return [];
+    const lifecycle = scope.lifecycle;
+    if (!scope.owner || !current(lifecycle)) return [];
+    if (scope.request) return scope.request.promise;
+    if (scope.cache && Date.now() - scope.cache.timestamp < CACHE_DURATION) return scope.cache.items;
+    const controller = new AbortController();
+    const request: Request = { controller, promise: Promise.resolve([]) };
+    scope.request = request;
+    setState({ scope, loading: true });
+    const isCurrent = () => current(lifecycle) && scope.request === request;
+    const timer = setTimeout(() => controller.abort(), 5000);
+    request.promise = (async () => {
+      try {
+        const { data, error } = await supabase.from('profiles').select('pantry_items').eq('id', scope.owner).abortSignal(controller.signal).maybeSingle();
+        if (!isCurrent()) return [];
+        if (error || controller.signal.aborted || !data) return scope.cache?.items ?? [];
+        const names = Array.isArray(data.pantry_items) ? data.pantry_items.filter((name): name is string => typeof name === 'string' && Boolean(name.trim())) : [];
+        const items: PantryItem[] = names.map((name, i) => ({ id: 'pantry-' + i, name, quantity: 1, unit: 'unit', category: 'other', addedDate: new Date().toISOString() }));
+        scope.cache = { items, timestamp: Date.now() };
+        return items;
+      } catch { return isCurrent() ? scope.cache?.items ?? [] : []; }
+      finally {
+        clearTimeout(timer);
+        if (isCurrent()) { scope.request = null; setState({ scope, loading: false }); }
       }
-
-      const pantryItems: PantryItem[] = (data?.pantry_items || []).map((name: string) => ({
-        id: `pantry-${name}`,
-        name,
-        quantity: 1,
-        unit: 'unit',
-        category: 'other' as const,
-        addedDate: new Date().toISOString(),
-      }));
-
-      // Update cache
-      cacheRef.current = {
-        items: pantryItems,
-        timestamp: now,
-      };
-
-      return pantryItems;
-    } catch (error: any) {
-      // Only log in dev mode or if it's not a timeout (timeouts are expected)
-      if (import.meta.env.DEV && !error.message?.includes('timed out')) {
-        console.error('Error fetching pantry items:', error);
-      }
-      // Return cached items if available on timeout/error
-      return cacheRef.current?.items || [];
-    } finally {
-      fetchInProgressRef.current = false;
-      setLoading(false);
-    }
-  }, [user]);
-
+    })();
+    return request.promise;
+  }, [scope, current]);
   const clearCache = useCallback(() => {
-    cacheRef.current = null;
-  }, []);
-
-  return {
-    fetchPantryItems,
-    clearCache,
-    loading,
-  };
+    if (!current(scope.lifecycle)) return;
+    scope.cache = null;
+    scope.request?.controller.abort(); scope.request = null;
+    setState({ scope, loading: false });
+  }, [scope, current]);
+  return { fetchPantryItems, clearCache, loading: state.scope === scope && state.loading };
 };
