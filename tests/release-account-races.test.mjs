@@ -432,3 +432,52 @@ test('default pantry seeding is an atomic conditional update, never a refill of 
   assert.equal(await initializeDefaultPantryItems('C', db), true); assert.deepEqual(rows.C.pantry_items, DEFAULT_PANTRY_ITEMS);
   assert.equal(await initializeDefaultPantryItems('C', db), false);
 });
+
+const authSafety = await load('src/lib/authSafety.ts');
+test('remember email purges legacy plaintext passwords and never reads or writes them', () => {
+  const values = new Map([['quickdish_saved_email', 'user@example.invalid'], ['quickdish_saved_password', 'synthetic-old-password']]);
+  const reads = [], writes = [];
+  const storage = { getItem(key) { reads.push(key); return values.get(key) ?? null; }, setItem(key,value) { writes.push(key); values.set(key,value); }, removeItem(key) { values.delete(key); } };
+  assert.equal(authSafety.rememberedEmail(storage), 'user@example.invalid');
+  assert.deepEqual(reads, ['quickdish_saved_email']);
+  assert.equal(values.has('quickdish_saved_password'), false);
+  authSafety.rememberEmail(storage, 'second@example.invalid', true);
+  assert.deepEqual(writes, ['quickdish_saved_email']);
+  authSafety.rememberEmail(storage, 'second@example.invalid', false);
+  assert.equal(values.size, 0);
+  assert.equal(authSafety.rememberedEmail({getItem(){throw Error();},removeItem(){throw Error();}}), '');
+});
+test('verification links reject explicit errors, unsupported types, duplicates, and incomplete credentials', () => {
+  for (const [search, hash] of [['?error=access_denied&code=fake',''],['?code=a&code=b',''], ['?token_hash=example&type=recovery',''],['?token_hash=example&type=bogus',''],['?token_hash=example',''],['','#access_token=example'],['?code=example','#access_token=a&refresh_token=b'],['?code=example','#error_description=expired']]) assert.equal(authSafety.parseVerificationLink(search,hash).kind,'invalid');
+  assert.deepEqual(authSafety.parseVerificationLink('?token_hash=synthetic&type=signup',''), {kind:'otp',token_hash:'synthetic',type:'signup'});
+  assert.equal(authSafety.parseVerificationLink('?code=synthetic','').kind,'code');
+  assert.equal(authSafety.parseVerificationLink('','#access_token=synthetic&refresh_token=synthetic&type=signup').kind,'tokens');
+  assert.equal(authSafety.parseVerificationLink('','').kind,'session');
+});
+test('catalog explicitly requests verified recipes and rejects unverified or malformed records', async () => {
+  let condition, signal;
+  const rows = [{ ...fixture, recipe_id: 'valid', verified: true, category: 'Dinner' }, { ...fixture, recipe_id: 'unverified', verified: false }, {...fixture, recipe_id:'malformed', verified:true, ingredients:[]}];
+  const builder = { select(){return this;}, eq(...args){condition=args;return this;}, order(){return this;}, range(){return this;}, abortSignal(value){signal=value; return Promise.resolve({data:rows,error:null});} };
+  const { fetchVerifiedCatalog, decodeCatalogRecipe } = await load('src/hooks/useAllRecipes.ts', {'@tanstack/react-query':{},'@/integrations/supabase/client':{supabase:{from:()=>builder}},'@/lib/generatedRecipeSchema':{decodeGeneratedRecipe},'@/utils/errorHandling':{retryOperation: fn=>fn()}});
+  const recipes = await fetchVerifiedCatalog(new AbortController().signal);
+  assert.deepEqual(condition,['verified',true]); assert.ok(signal instanceof AbortSignal);
+  assert.deepEqual(recipes.map(r=>r.id), ['valid']); assert.equal(recipes[0].isAiGenerated,false); assert.equal(recipes[0].isVerified,true);
+  assert.equal(decodeCatalogRecipe({...fixture,verified:'true'}),null);
+});
+test('AI response validation, same-account reentry, duplicate clicks and unmount isolation', async () => {
+  const h = harness(), pending = [], saved = [], notices = [], additions = [];
+  let user = {id:'A'};
+  const reply = { recipe:{id:'ai-example',name:'Soup',servings:2,ingredients:fixture.ingredients,instructions:fixture.instructions},generationsRemaining:0 };
+  const { useAiRecipeGeneration, decodeAiResponse } = await load('src/hooks/useAiRecipeGeneration.ts', {
+    react:h.react, '@/contexts/AuthContext':{useAuth:()=>({user})}, '@/hooks/use-toast':{useToast:()=>({toast:value=>{notices.push(value);return {dismiss(){}};}})}, '@/hooks/useGeneratedRecipes':{useGeneratedRecipes:()=>({addGeneratedRecipe:r=>additions.push(r)})}, '@tanstack/react-query':{useQueryClient:()=>({invalidateQueries(){}})}, '@/constants/limits':{AI_GENERATION_LIMITS:{FREE:1,PREMIUM:5},getAiGenerationLimit:()=>1}, '@/utils/stripe':{getVerifiedSubscription:async()=>({isPremium:false})}, '@/lib/generatedRecipeSchema':{decodeGeneratedRecipe}, '@/integrations/supabase/client':{supabase:{functions:{invoke(){const d=deferred();pending.push(d);return d.promise;}},from:()=>({insert(value){saved.push(value);return this;},select(){return this;},maybeSingle:async()=>({data:{id:'saved'},error:null})})}} });
+  assert.equal(decodeAiResponse({recipe:{id:'ai-invalid'}}),null);
+  assert.equal(decodeAiResponse({...reply,generationsRemaining:-1}).remaining,null);
+  const firstHook=h.render(useAiRecipeGeneration), first=firstHook.generateRecipe('soup');
+  assert.equal(await firstHook.generateRecipe('second click'),null); assert.equal(pending.length,1);
+  user={id:'B'}; h.render(useAiRecipeGeneration); user={id:'A'}; const current=h.render(useAiRecipeGeneration);
+  assert.equal(current.generationsRemaining,null); assert.equal(current.isGenerating,false);
+  pending[0].resolve({data:reply,error:null}); assert.equal(await first,null); assert.equal(saved.length,0);
+  const second=current.generateRecipe('soup'); pending[1].resolve({data:reply,error:null}); assert.equal((await second).id,'ai-example');
+  assert.deepEqual(saved,[{user_id:'A',recipe_id:'ai-example'}]); assert.equal(additions.length,1);
+  const third=h.render(useAiRecipeGeneration).generateRecipe('new'); h.unmount(); pending[2].resolve({data:reply,error:null}); assert.equal(await third,null); assert.equal(saved.length,1);
+});

@@ -1,160 +1,52 @@
-import { useEffect, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CheckCircle2, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { parseVerificationLink } from "@/lib/authSafety";
 
 const AuthCallback = () => {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
   const [status, setStatus] = useState<'verifying' | 'success' | 'error'>('verifying');
-  const [errorMessage, setErrorMessage] = useState<string>('');
+  const verification = useRef<Promise<string> | null>(null);
 
   useEffect(() => {
-    const handleEmailVerification = async () => {
-      try {
-        // First, try to get existing session (for simple redirects)
-        const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-        
-        if (sessionData?.session && !sessionError) {
-          // User already has a session, redirect to home
-          console.log('Session exists, redirecting to home');
-          navigate('/');
-          return;
+    let active = true;
+    if (!verification.current) {
+      verification.current = (async () => {
+        const initial = parseVerificationLink(window.location.search, window.location.hash);
+        if (initial.kind === 'invalid') throw new Error('Invalid link');
+        // The SDK may already consume implicit/PKCE credentials during initialization.
+        const initialized = await supabase.auth.initialize();
+        if (initialized.error) throw initialized.error;
+        if (initial.kind === 'otp') {
+          const { data, error } = await supabase.auth.verifyOtp({ token_hash: initial.token_hash, type: initial.type });
+          if (error || !data.session) throw new Error('Verification not confirmed');
+        } else if (initial.kind === 'code' && new URLSearchParams(window.location.search).has('code')) {
+          const { data, error } = await supabase.auth.exchangeCodeForSession(initial.code);
+          if (error || !data.session) throw new Error('Verification not confirmed');
+        } else if (initial.kind === 'tokens' && new URLSearchParams(window.location.hash.slice(1)).has('access_token')) {
+          const { data, error } = await supabase.auth.setSession({ access_token: initial.access_token, refresh_token: initial.refresh_token });
+          if (error || !data.session) throw new Error('Verification not confirmed');
         }
-
-        // Get the code from URL params (Supabase PKCE flow)
-        const code = searchParams.get('code');
-        const error = searchParams.get('error');
-        const errorDescription = searchParams.get('error_description');
-
-        console.log('Auth callback - code:', !!code, 'error:', error);
-
-        // Handle errors from Supabase
-        if (error) {
-          console.error('Auth error from Supabase:', error, errorDescription);
-          setStatus('error');
-          setErrorMessage(errorDescription || 'Failed to verify your email. Please try again.');
-          return;
-        }
-
-        // Exchange code for session (PKCE flow)
-        if (code) {
-          console.log('Exchanging code for session...');
-          const { error: exchangeError, data } = await supabase.auth.exchangeCodeForSession(code);
-          
-          if (exchangeError) {
-            console.error('Exchange error:', exchangeError);
-            setStatus('error');
-            setErrorMessage(exchangeError.message || 'Failed to verify email');
-            return;
-          }
-
-          // Success! Wait a moment for auth state to propagate
-          console.log('Email verified successfully', data);
-          setStatus('success');
-          
-          // Wait for auth state to propagate, then reload the app to ensure everything refreshes
-          setTimeout(async () => {
-            // Force refresh session to ensure AuthContext picks it up
-            await supabase.auth.getSession();
-            
-            // Reload the entire app to ensure all state is fresh
-            window.location.href = '/profile-setup';
-          }, 2000);
-          return;
-        }
-
-        // Fallback 1: Try token_hash flow for email confirmation links
-        const tokenHash = searchParams.get('token_hash');
-        const tokenType = searchParams.get('type');
-
-        console.log('Token hash flow - token:', !!tokenHash, 'type:', tokenType);
-
-        if (tokenHash && tokenType) {
-          // Verify OTP with token_hash
-          console.log('Verifying OTP with token_hash...');
-          const { data, error: verifyError } = await supabase.auth.verifyOtp({
-            token_hash: tokenHash,
-            type: tokenType as any,
-          });
-
-          if (verifyError) {
-            console.error('OTP verification error:', verifyError);
-            setStatus('error');
-            setErrorMessage(verifyError.message || 'Failed to verify email');
-            return;
-          }
-
-          console.log('OTP verification successful', data);
-          setStatus('success');
-          
-          // Wait for auth state to propagate, then reload the app
-          setTimeout(async () => {
-            // Force refresh session to ensure AuthContext picks it up
-            await supabase.auth.getSession();
-            
-            // Reload the entire app to ensure all state is fresh
-            window.location.href = '/';
-          }, 2000);
-          return;
-        }
-
-        // Fallback 2: Try hash-based flow for older links
-        const hashParams = new URLSearchParams(window.location.hash.substring(1));
-        const accessToken = hashParams.get('access_token');
-        const type = hashParams.get('type');
-
-        console.log('Hash flow - type:', type, 'has token:', !!accessToken);
-
-        if (type && accessToken) {
-          // Set session from hash-based flow
-          const { error: sessionError } = await supabase.auth.setSession({
-            access_token: accessToken,
-            refresh_token: hashParams.get('refresh_token') || '',
-          });
-
-          if (sessionError) {
-            throw sessionError;
-          }
-
-          console.log('Hash-based verification successful');
-          setStatus('success');
-          
-          // Wait for auth state to propagate, then reload the app
-          setTimeout(async () => {
-            // Force refresh session to ensure AuthContext picks it up
-            await supabase.auth.getSession();
-            
-            // Reload the entire app to ensure all state is fresh
-            window.location.href = '/profile-setup';
-          }, 2000);
-          return;
-        }
-
-        // No valid callback found - check if we have a session anyway
-        const { data: finalSession } = await supabase.auth.getSession();
-        if (finalSession?.session) {
-          // Session exists, redirect to home
-          console.log('Session found after callback, redirecting to home');
-          navigate('/');
-          return;
-        }
-
-        // No valid callback and no session
-        console.error('No valid auth callback found');
-        setStatus('error');
-        setErrorMessage('Invalid verification link. Please request a new one.');
-      } catch (error: any) {
-        console.error('Email verification error:', error);
-        setStatus('error');
-        setErrorMessage(error.message || 'Failed to verify email. Please try again.');
-      }
-    };
-
-    handleEmailVerification();
-  }, [navigate, searchParams]);
+        const { data, error } = await supabase.auth.getSession();
+        if (error || !data.session) throw new Error('No verified session');
+        return '/';
+      })();
+    }
+    // Reuse the single exchange across effect replay; never expose response or credentials in logs.
+    void verification.current.then(destination => {
+      if (!active) return;
+      setStatus('success');
+      navigate(destination, { replace: true });
+    }).catch(() => {
+      if (!active) return;
+      if (window.location.pathname === '/auth/callback') window.history.replaceState(window.history.state, '', window.location.pathname);
+      setStatus('error');
+    });
+    return () => { active = false; };
+  }, [navigate]);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-green-50 to-emerald-100 dark:from-green-950 dark:to-emerald-900 flex items-center justify-center p-4">
@@ -196,7 +88,7 @@ const AuthCallback = () => {
                 Your email has been verified successfully!
               </p>
               <p className="text-sm text-muted-foreground">
-                Redirecting you to complete your profile...
+                Opening QuickDish...
               </p>
             </>
           )}
@@ -204,17 +96,11 @@ const AuthCallback = () => {
           {status === 'error' && (
             <>
               <p className="text-muted-foreground mb-4">
-                {errorMessage}
+                This verification link is invalid or expired. Please sign in or request a new link.
               </p>
               <div className="space-y-2">
                 <Button
-                  onClick={() => navigate('/auth/confirm-email')}
-                  className="w-full"
-                >
-                  Resend Verification Email
-                </Button>
-                <Button
-                  onClick={() => navigate('/auth')}
+                  onClick={() => navigate('/auth', { replace: true })}
                   variant="outline"
                   className="w-full"
                 >

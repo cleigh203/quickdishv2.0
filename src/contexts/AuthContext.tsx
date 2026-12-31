@@ -6,6 +6,7 @@ import { handleSupabaseError } from '@/utils/errorHandling';
 import { useQueryClient } from '@tanstack/react-query';
 import { getVerifiedSubscription } from '@/utils/stripe';
 import { initializeDefaultPantryItems } from '@/utils/defaultPantryItems';
+import { purgeLegacyPassword } from '@/lib/authSafety';
 
 // Helper to get Sentry (only in production with DSN)
 const getSentry = async () => {
@@ -27,7 +28,7 @@ interface AuthContextType {
   loading: boolean;
   isPremium: boolean;
   checkSubscription: () => Promise<void>;
-  signUp: (email: string, password: string, displayName: string) => Promise<{ error: AuthActionError | null }>;
+  signUp: (email: string, password: string, displayName: string) => Promise<{ error: AuthActionError | null; requiresConfirmation?: boolean }>;
   signIn: (email: string, password: string) => Promise<{ error: AuthActionError | null }>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<{ error: AuthActionError | null }>;
@@ -51,6 +52,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
+  useEffect(() => { purgeLegacyPassword(localStorage); }, []);
   const identityRef = useRef<string | null>(null);
   const premiumRequest = useRef(0);
   const setIdentity = useCallback((session: Session | null) => {
@@ -140,7 +142,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         return { error: { ...error, message: errorInfo.description } };
       }
       
-      return { data, error: null };
+      return { error: null, requiresConfirmation: !data.session };
     } catch (error) {
       const errorInfo = handleSupabaseError(error);
       return { error: { message: errorInfo.description } };
@@ -168,6 +170,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       });
       
       if (error) {
+        if (error.code === 'email_not_confirmed') return { error: { message: 'Please verify your email address before signing in.', code: 'EMAIL_NOT_VERIFIED' } };
         // User-friendly error message
         return { error: { message: 'Invalid email or password. Please try again.' } };
       }

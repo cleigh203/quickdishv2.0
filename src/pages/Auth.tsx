@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { Mail, Lock, User } from 'lucide-react';
 const logo = '/logo.png';
 import { supabase } from '@/integrations/supabase/client';
+import { rememberedEmail, rememberEmail } from '@/lib/authSafety';
 
 const signUpSchema = z.object({
   email: z.string().trim().email('Invalid email address').max(255, 'Email too long'),
@@ -59,6 +60,13 @@ const Auth = () => {
   const [rememberMe, setRememberMe] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
   const [verifyEmail, setVerifyEmail] = useState('');
+  const resendUntil = useRef(0);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown(Math.max(0, Math.ceil((resendUntil.current - Date.now()) / 1000))), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
 
   // Redirect if already authenticated
   useEffect(() => {
@@ -67,18 +75,13 @@ const Auth = () => {
     }
   }, [user, navigate]);
 
-  // Load saved credentials on mount
+  // Remember email only; never read or write a saved password.
   useEffect(() => {
-    if (view === 'signin') {
-      const savedEmail = localStorage.getItem('quickdish_saved_email');
-      const savedPassword = localStorage.getItem('quickdish_saved_password');
-      if (savedEmail && savedPassword) {
-        setSignInData({
-          email: savedEmail,
-          password: savedPassword,
-        });
-        setRememberMe(true);
-      }
+    if (view !== 'signin') return;
+    const savedEmail = rememberedEmail(localStorage);
+    if (savedEmail) {
+      setSignInData({ email: savedEmail, password: '' });
+      setRememberMe(true);
     }
   }, [view]);
 
@@ -89,11 +92,9 @@ const Auth = () => {
 
     try {
       const validated = signUpSchema.parse(signUpData);
-      const { error } = await signUp(validated.email, validated.password, validated.displayName);
+      const { error, requiresConfirmation } = await signUp(validated.email, validated.password, validated.displayName);
 
       if (error) {
-        // Log error for debugging
-        console.error('Sign-up error:', error);
         
         if (error.message?.includes('already registered') || error.message?.includes('already exists')) {
           toast({
@@ -118,7 +119,12 @@ const Auth = () => {
         setLoading(false);
         return;
       } else {
-        // Account created - user is logged in immediately (email confirmation disabled)
+        if (requiresConfirmation) {
+          setVerifyEmail(validated.email);
+          setSignUpData(prev => ({ ...prev, password: '', confirmPassword: '' }));
+          setView('verify');
+          return;
+        }
         toast({
           title: 'Account created!',
           description: 'Welcome to QuickDish!',
@@ -126,7 +132,6 @@ const Auth = () => {
         navigate('/');
       }
     } catch (error) {
-      console.error('Sign-up exception:', error);
       if (error instanceof z.ZodError) {
         toast({
           title: 'Validation error',
@@ -147,16 +152,15 @@ const Auth = () => {
   };
 
   const handleResendVerification = async () => {
-    if (!verifyEmail) return;
+    if (!verifyEmail || Date.now() < resendUntil.current) return;
+    resendUntil.current = Date.now() + 60000;
+    setResendCooldown(60);
     try {
       const { error } = await supabase.auth.resend({ type: 'signup', email: verifyEmail });
-      if (error) {
-        toast({ title: 'Could not resend', description: error.message, variant: 'destructive' });
-      } else {
-        toast({ title: 'Email sent', description: 'Check your inbox for the verification link.' });
-      }
-    } catch (e: any) {
-      toast({ title: 'Could not resend', description: e.message, variant: 'destructive' });
+      if (error) throw error;
+      toast({ title: 'Email sent', description: 'Check your inbox for the verification link.' });
+    } catch {
+      toast({ title: 'Could not resend', description: 'Please wait a minute and try again.', variant: 'destructive' });
     }
   };
 
@@ -170,34 +174,23 @@ const Auth = () => {
       const { error } = await signIn(validated.email, validated.password);
 
       if (error) {
-        // Handle sign-in errors
-        {
-          // Log error for debugging
-          console.error('Login error:', error);
-          toast({
-            title: 'Sign in failed',
-            description: error.message || 'Invalid email or password. Please try again.',
-            variant: 'destructive',
-          });
+        if (error.code === 'EMAIL_NOT_VERIFIED') {
+          setVerifyEmail(validated.email);
+          setSignInData(prev => ({ ...prev, password: '' }));
+          setView('verify');
+          return;
         }
+        toast({ title: 'Sign in failed', description: error.message || 'Invalid email or password. Please try again.', variant: 'destructive' });
         // Stay on login page - don't navigate anywhere
         setLoading(false);
         return;
       } else {
-        // Save credentials if "Remember me" is checked
-        if (rememberMe) {
-          localStorage.setItem('quickdish_saved_email', validated.email);
-          localStorage.setItem('quickdish_saved_password', validated.password);
-        } else {
-          // Clear saved credentials if unchecked
-          localStorage.removeItem('quickdish_saved_email');
-          localStorage.removeItem('quickdish_saved_password');
-        }
+        rememberEmail(localStorage, validated.email, rememberMe);
+        setSignInData(prev => ({ ...prev, password: '' }));
         // Only navigate on successful login
         navigate('/');
       }
     } catch (error) {
-      console.error('Login exception:', error);
       if (error instanceof z.ZodError) {
         toast({
           title: 'Validation error',
@@ -353,6 +346,7 @@ const Auth = () => {
                   <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                   <Input
                     id="password"
+                    autoComplete="new-password"
                     type="password"
                     value={signUpData.password}
                     onChange={(e) => setSignUpData({ ...signUpData, password: e.target.value })}
@@ -430,8 +424,8 @@ const Auth = () => {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <Button className="w-full" onClick={handleResendVerification}>
-              Resend verification email
+            <Button className="w-full" onClick={handleResendVerification} disabled={resendCooldown > 0}>
+              {resendCooldown > 0 ? "Resend in " + resendCooldown + "s" : "Resend verification email"}
             </Button>
             <p className="text-center text-sm text-muted-foreground">
               Verified already?
@@ -481,6 +475,7 @@ const Auth = () => {
                   <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                   <Input
                     id="signin-password"
+                    autoComplete="current-password"
                     type="password"
                     value={signInData.password}
                     onChange={(e) => setSignInData({ ...signInData, password: e.target.value })}
@@ -498,7 +493,7 @@ const Auth = () => {
                     onCheckedChange={(checked) => setRememberMe(checked as boolean)}
                   />
                   <Label htmlFor="remember-me" className="text-sm font-normal cursor-pointer">
-                    Remember me
+                    Remember my email
                   </Label>
                 </div>
                 <button
