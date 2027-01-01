@@ -148,7 +148,8 @@ export const generateRecipePDF = async (
   if (typeof window !== 'undefined') {
     try {
       // Check if we're in a Capacitor native app
-      const isCapacitor = (window as any).Capacitor?.isNativePlatform?.() || false;
+      const { Capacitor } = await import("@capacitor/core");
+      const isCapacitor = Capacitor.isNativePlatform();
       
       if (isCapacitor) {
         // Use Capacitor Filesystem for native apps - write to Documents directory

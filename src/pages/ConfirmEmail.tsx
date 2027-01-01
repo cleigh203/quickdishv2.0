@@ -47,9 +47,8 @@ const ConfirmEmail = () => {
 
       toast.success("Verification email sent! Check your inbox.");
       setResendCooldown(60); // Reset cooldown
-    } catch (error: any) {
-      console.error("Resend error:", error);
-      toast.error(error.message || "Failed to resend email. Please try again.");
+    } catch {
+      toast.error("Failed to resend email. Please try again.");
     } finally {
       setIsResending(false);
     }

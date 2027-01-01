@@ -26,13 +26,22 @@ const SUGGESTED_PROMPTS = [
   "How do I know when it's done?"
 ];
 
-export const RecipeAIChatDialog: React.FC<RecipeAIChatDialogProps> = ({ recipe, open, onClose }) => {
+export const RecipeAIChatDialog: React.FC<RecipeAIChatDialogProps> = (props) => {
+  const { user, loading } = useAuth();
+  if (!props.open || loading) return null;
+  return <RecipeAIChatSession key={JSON.stringify([user?.id ?? null, props.recipe.id])} {...props} />;
+};
+
+const RecipeAIChatSession: React.FC<RecipeAIChatDialogProps> = ({ recipe, open, onClose }) => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const { user } = useAuth();
   const { toast } = useToast();
+  const active = useRef(true);
+  const sendLock = useRef(false);
+  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
 
   useEffect(() => {
     if (open) {
@@ -49,9 +58,11 @@ export const RecipeAIChatDialog: React.FC<RecipeAIChatDialogProps> = ({ recipe, 
   }, [messages]);
 
   const handleSend = async (text: string = input) => {
-    if (!text.trim() || isLoading) return;
-
-    trackMessageSent(text.length);
+    if (!active.current || !text.trim() || sendLock.current) return;
+    if (!user) { toast({ title: 'Sign in to chat', description: 'Sign in to your account to use Chef Quinn.' }); return; }
+    if (text.length > 1000) { toast({ title: 'Message too long', description: 'Please use 1,000 characters or fewer.' }); return; }
+    const owner = user.id;
+    sendLock.current = true;
 
     const userMessage: Message = { role: 'user', content: text };
     setMessages(prev => [...prev, userMessage]);
@@ -61,7 +72,9 @@ export const RecipeAIChatDialog: React.FC<RecipeAIChatDialogProps> = ({ recipe, 
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       const token = sessionData?.session?.access_token;
-      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+      if (!active.current || sessionData?.session?.user.id !== owner || !token) return;
+      trackMessageSent(text.length);
+      const headers = { Authorization: 'Bearer ' + token };
 
       const { data, error } = await supabase.functions.invoke('ai-recipe-chat', {
         body: {
@@ -81,20 +94,9 @@ export const RecipeAIChatDialog: React.FC<RecipeAIChatDialogProps> = ({ recipe, 
         headers
       });
 
-      if (error) {
-        // Surface server error message clearly to user
-        const serverMsg = (error as any)?.message || 'Chat unavailable';
-        toast({ title: 'Chat limit or error', description: serverMsg, variant: 'destructive' });
-        throw error;
-      }
-
-      if (data.error) {
-        toast({
-          title: "Chat error",
-          description: data.error,
-          variant: "destructive"
-        });
-        return;
+      if (!active.current) return;
+      if (error || !data || data.error || typeof data.response !== 'string' || !data.response.trim()) {
+        throw new Error('Chat unavailable');
       }
 
       trackRecipeMentioned(recipe.id);
@@ -106,16 +108,14 @@ export const RecipeAIChatDialog: React.FC<RecipeAIChatDialogProps> = ({ recipe, 
 
       setMessages(prev => [...prev, aiMessage]);
 
-    } catch (error: any) {
-      console.error('Chat error:', error);
-      // Graceful fallback message
-      const fallback: Message = {
-        role: 'assistant',
-        content: `I'm having trouble reaching the server right now.\n\nHere are quick tips for ${recipe.name}:\n- Check doneness: follow the timer and look for visual cues.\n- Substitutions: swap similar ingredients in equal amounts.\n- Scale servings: multiply ingredient amounts accordingly.\n\nYou can try again in a moment, or continue cooking—I’ve got your back!`
-      };
-      setMessages(prev => [...prev, fallback]);
+    } catch {
+      if (!active.current) return;
+      toast({ title: 'Chef Quinn is unavailable', description: 'Please try again in a moment.', variant: 'destructive' });
+      setMessages(prev => prev.slice(0, -1));
+      setInput(text);
     } finally {
-      setIsLoading(false);
+      sendLock.current = false;
+      if (active.current) setIsLoading(false);
     }
   };
 

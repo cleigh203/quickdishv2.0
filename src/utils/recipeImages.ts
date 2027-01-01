@@ -21,7 +21,7 @@ const imageOverrides: Record<string, string> = {
 
 export const getRecipeImage = (recipe: Recipe & { ingredientInput?: string }, cacheBust: boolean = false): string => {
   // If AI-generated and no explicit image, return a neutral white placeholder (no random stock)
-  if ((recipe as any).isAiGenerated && !recipe.imageUrl && !recipe.image) {
+  if (recipe.isAiGenerated && !recipe.imageUrl && !recipe.image) {
     // 1x1 white PNG data URI
     return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P8////fwAJ/wP+3YtR6QAAAABJRU5ErkJggg==';
   }

@@ -8,7 +8,6 @@ import { RecipeCard } from "@/components/RecipeCard";
 import { useSavedRecipes } from "@/hooks/useSavedRecipes";
 import { useRecipes } from "@/contexts/RecipesContext";
 import { Recipe } from "@/types/recipe";
-import { useSmartNavigation } from "@/hooks/useSmartNavigation";
 import { getRecipeImage } from "@/utils/recipeImages";
 import { BottomNav } from "@/components/BottomNav";
 import { useGeneratedRecipes } from "@/hooks/useGeneratedRecipes";

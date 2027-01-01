@@ -100,7 +100,7 @@ const Generate = () => {
     });
 
     // Exclude AI-generated recipes from discovery dataset
-    const recipes = Array.from(recipeMap.values()).filter(r => !(r as any).isAiGenerated);
+    const recipes = Array.from(recipeMap.values()).filter(r => !r.isAiGenerated);
 
     return recipes;
   }, [allRecipes, verifiedRecipes, generatedRecipes]);
@@ -121,9 +121,9 @@ const Generate = () => {
     const savedFilters = sessionStorage.getItem('discover_filters');
 
     // Restore category view if coming back from recipe
-    const state = location.state as any;
+    const state = location.state as { selectedCategory?: unknown; viewMode?: unknown } | null;
 
-    if (state?.selectedCategory && state?.viewMode === 'all') {
+    if (typeof state?.selectedCategory === 'string' && state.selectedCategory && state.viewMode === 'all') {
       setSelectedCategory(state.selectedCategory);
       setViewMode('all');
     }

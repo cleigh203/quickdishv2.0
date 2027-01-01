@@ -1,8 +1,8 @@
 import { supabase } from '@/integrations/supabase/client'
 
-export async function trackEvent(
+async function trackEvent(
   eventType: string,
-  metadata?: Record<string, any>
+  metadata?: Record<string, string | number | boolean | null>
 ) {
   try {
     const { data: { user } } = await supabase.auth.getUser()
@@ -16,7 +16,7 @@ export async function trackEvent(
         created_at: new Date().toISOString()
       })
   } catch (error) {
-    console.error('Analytics tracking error:', error)
+    console.warn('Analytics tracking unavailable')
     // Don't throw - analytics shouldn't break the app
   }
 }
@@ -38,10 +38,10 @@ export const trackCookingModeComplete = (recipeId: string) =>
   trackEvent('cooking_mode_complete', { recipe_id: recipeId })
 
 export const trackSearch = (query: string, resultCount: number) =>
-  trackEvent('search', { query, result_count: resultCount })
+  trackEvent('search', { query_length: query.length, result_count: resultCount })
 
 export const trackAIGeneration = (ingredients: string[]) =>
-  trackEvent('ai_generation', { ingredients })
+  trackEvent('ai_generation', { ingredient_count: ingredients.length })
 
 export const trackChatOpened = () =>
   trackEvent('ai_chat_opened')
@@ -62,7 +62,7 @@ export const trackUpgradeClicked = (location: string) =>
   trackEvent('ai_chat_upgrade_clicked', { location })
 
 export const trackChatError = (error: string, context?: string) =>
-  trackEvent('ai_chat_error', { error, context })
+  trackEvent('ai_chat_error', { has_context: Boolean(context), has_error: Boolean(error) })
 
 
 

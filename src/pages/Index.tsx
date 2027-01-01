@@ -1,6 +1,5 @@
 import { useState, useEffect, useMemo, lazy, Suspense } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { useSmartNavigation } from "@/hooks/useSmartNavigation";
 import { Search, TrendingUp, Sparkles, HelpCircle, Mic, MicOff, Play, FastForward, Rewind, RotateCcw, Timer, CheckCircle, X, Heart, CalendarDays, ShoppingCart, ChevronRight } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useRecipes } from "@/contexts/RecipesContext";

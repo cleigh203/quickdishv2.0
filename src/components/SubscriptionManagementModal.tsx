@@ -50,8 +50,8 @@ export const SubscriptionManagementModal = ({
       setCancelDialogOpen(false);
       onOpenChange(false);
       onSubscriptionCanceled();
-    } catch (error: any) {
-      console.error('Error canceling subscription:', error);
+    } catch {
+      console.error('Subscription cancellation failed');
       toast({
         title: "Error",
         description: "Failed to cancel subscription. Please try again.",

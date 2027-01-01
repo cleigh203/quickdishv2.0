@@ -148,7 +148,7 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
       // Ensure AI recipe exists in Supabase detail table for fallback
       try {
         if (recipe.isAiGenerated && user) {
-          const payload: any = {
+          const payload = {
             user_id: user.id,
             recipe_id: recipe.id,
             name: recipe.name,
@@ -157,10 +157,10 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
             prep_time: recipe.prepTime || '',
             difficulty: recipe.difficulty || 'Medium',
             servings: recipe.servings || 4,
-            ingredients: recipe.ingredients || [],
+            ingredients: (recipe.ingredients || []).map(ingredient => ({ ...ingredient })),
             instructions: recipe.instructions || [],
             cuisine: recipe.cuisine || '',
-            nutrition: recipe.nutrition || null,
+            nutrition: recipe.nutrition ? { ...recipe.nutrition } : null,
             tags: recipe.tags || [],
             image_url: null,
           };
@@ -182,14 +182,14 @@ const RecipeDetail = ({ recipe: propRecipe, onClose }: RecipeDetailProps = {}) =
       onClose();
     } else {
       // Route mode - use browser navigation
-      const state = location.state as any;
-      if (state?.fromCategory && state?.fromViewMode === 'all') {
+      const state = location.state as { fromCategory?: unknown; fromViewMode?: unknown; savedScrollPosition?: unknown } | null;
+      if (typeof state?.fromCategory === 'string' && state.fromCategory && state.fromViewMode === 'all') {
         navigate('/generate', {
           replace: true,
           state: {
             selectedCategory: state.fromCategory,
             viewMode: 'all',
-            restoreScroll: state.savedScrollPosition || 0
+            restoreScroll: typeof state.savedScrollPosition === 'number' && Number.isFinite(state.savedScrollPosition) ? Math.max(0, state.savedScrollPosition) : 0
           }
         });
       } else {

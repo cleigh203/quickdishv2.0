@@ -384,7 +384,7 @@ export const SearchOverlay = ({
                     className="relative cursor-pointer"
                   >
                     <div className="relative rounded-xl overflow-hidden aspect-[4/5]">
-                      {hideAiImages && (recipe as any).isAiGenerated ? (
+                      {hideAiImages && recipe.isAiGenerated ? (
                         <div className="w-full h-full bg-muted flex items-center justify-center text-muted-foreground">
                           <span className="text-sm">AI Recipe</span>
                         </div>

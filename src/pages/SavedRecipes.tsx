@@ -1,6 +1,5 @@
 import { useState, useEffect, useMemo, lazy, Suspense } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { useSmartNavigation } from "@/hooks/useSmartNavigation";
 import { usePullToRefresh } from "@/hooks/usePullToRefresh";
 import { BottomNav } from "@/components/BottomNav";
 import { RecipeCard } from "@/components/RecipeCard";
@@ -83,7 +82,6 @@ const mapGeneratedRecordToRecipe = (record: any): Recipe => ({
 export const SavedRecipes = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { getContext } = useSmartNavigation();
   
   // Enable scroll restoration for this page (but main page loads start at top)
   

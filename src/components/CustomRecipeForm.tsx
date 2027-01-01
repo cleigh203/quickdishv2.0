@@ -243,10 +243,10 @@ export const CustomRecipeForm = ({ open, onOpenChange, editRecipe, onSave }: Cus
           finalImageUrl = urlData.publicUrl;
           console.log('Image URL generated:', finalImageUrl);
           setIsUploading(false);
-        } catch (uploadError: any) {
-          console.error('Upload exception:', JSON.stringify(uploadError, null, 2));
+        } catch {
+          console.error('Recipe image upload failed');
           toast.error("Image upload failed", {
-            description: uploadError?.message || "An error occurred during image upload."
+            description: "An error occurred during image upload. Please try again."
           });
           setIsSaving(false);
           setIsUploading(false);
@@ -333,17 +333,8 @@ export const CustomRecipeForm = ({ open, onOpenChange, editRecipe, onSave }: Cus
       resetForm();
       onSave();
       onOpenChange(false);
-    } catch (error: any) {
-      console.error('Save exception:', JSON.stringify(error, null, 2));
-      console.error('Error type:', typeof error);
-      console.error('Error keys:', Object.keys(error || {}));
-      
-      let errorMessage = "An unexpected error occurred while saving the recipe.";
-      if (error?.message) {
-        errorMessage = error.message;
-      } else if (typeof error === 'string') {
-        errorMessage = error;
-      }
+    } catch {
+      const errorMessage = "An unexpected error occurred while saving the recipe. Please try again.";
       
       toast.error("Save failed", {
         description: errorMessage

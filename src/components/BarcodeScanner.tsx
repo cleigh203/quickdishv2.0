@@ -73,11 +73,11 @@ export const BarcodeScanner = ({ open, onOpenChange, onScan, onError }: BarcodeS
         } else {
           setScanning(true);
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (disposed || accepted) return;
         setScanning(false);
-        const message = String(err?.message || err || '');
-        setError(/permission|notallowed|denied/i.test(message + ' ' + err?.name)
+        const message = err instanceof Error ? err.message + ' ' + err.name : String(err ?? '');
+        setError(/permission|notallowed|denied/i.test(message)
           ? 'Camera permission was denied. You can enter the barcode manually.'
           : 'Camera could not start. You can enter the barcode manually.');
       }

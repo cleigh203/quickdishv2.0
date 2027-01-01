@@ -112,8 +112,8 @@ if (import.meta.env.PROD && import.meta.env.VITE_SENTRY_DSN) {
 
 // Warn if Supabase env vars are missing at runtime (helps Vercel env setup)
 (() => {
-  const url = (import.meta as any).env?.VITE_SUPABASE_URL;
-  const key = (import.meta as any).env?.VITE_SUPABASE_PUBLISHABLE_KEY;
+  const url = import.meta.env?.VITE_SUPABASE_URL;
+  const key = import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY;
   if (!url || !key) {
     console.error(
       "Supabase env vars missing: VITE_SUPABASE_URL and/or VITE_SUPABASE_PUBLISHABLE_KEY. Check Vercel project settings."

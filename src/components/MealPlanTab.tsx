@@ -1,6 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { useSmartNavigation } from "@/hooks/useSmartNavigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -127,21 +126,26 @@ export const MealPlanTab = () => {
 
   // Map of recipe_id (TEXT) -> basic recipe info (from Supabase)
   // recipe_id can be either a UUID from recipes table or an AI recipe ID like "ai-123-abc"
-  const [dbRecipesById, setDbRecipesById] = useState<Record<string, { id: string; recipe_id: string; name: string; image_url: string | null; cook_time: string | null }>>({});
+  type DetailMap = Record<string, { id: string; recipe_id: string; name: string; image_url: string | null; cook_time: string | null }>;
+  const [dbCache, setDbCache] = useState<{ owner: string | undefined; recipes: DetailMap }>({ owner: undefined, recipes: {} });
+  const dbRecipesById = dbCache.owner === user?.id ? dbCache.recipes : {};
 
   useEffect(() => {
+    let cancelled = false;
+    const owner = user?.id;
+    setDbCache({ owner, recipes: {} });
     const fetchDbRecipes = async () => {
-      if (!mealPlans || mealPlans.length === 0) return;
+      if (!owner || !mealPlans || mealPlans.length === 0) return;
       const recipeIds = Array.from(new Set(mealPlans.map(m => m.recipe_id).filter(Boolean)));
       // Skip if we already have them all
-      const missing = recipeIds.filter(id => !dbRecipesById[id as string]);
+      const missing = recipeIds;
       if (missing.length === 0) return;
 
       // Separate regular recipe IDs (UUIDs) from AI recipe IDs (starting with "ai-")
       const regularRecipeIds = missing.filter(id => !id.startsWith('ai-'));
       const aiRecipeIds = missing.filter(id => id.startsWith('ai-'));
 
-      const next: Record<string, any> = { ...dbRecipesById };
+      const next: DetailMap = {};
 
       // Fetch regular recipes from recipes table
       if (regularRecipeIds.length > 0) {
@@ -154,7 +158,7 @@ export const MealPlanTab = () => {
         if (!error1 && recipesByRecipeId) {
           recipesByRecipeId.forEach((r) => {
             // Use recipe_id as the key (since meal_plans.recipe_id stores recipe_id TEXT)
-            next[r.recipe_id] = r;
+            if (r.recipe_id) next[r.recipe_id] = { ...r, recipe_id: r.recipe_id };
           });
         }
 
@@ -168,11 +172,11 @@ export const MealPlanTab = () => {
           recipesById.forEach((r) => {
             // Use id as the key if it matches the meal plan recipe_id
             if (regularRecipeIds.includes(r.id)) {
-              next[r.id] = r;
+              next[r.id] = { ...r, recipe_id: r.recipe_id || r.id };
             }
             // Also use recipe_id as key
             if (r.recipe_id) {
-              next[r.recipe_id] = r;
+              next[r.recipe_id] = { ...r, recipe_id: r.recipe_id || r.id };
             }
           });
         }
@@ -204,10 +208,10 @@ export const MealPlanTab = () => {
         }
       }
 
-      setDbRecipesById(next);
+      if (!cancelled && currentOwner.current === owner) setDbCache({ owner, recipes: next });
     };
-    fetchDbRecipes();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void fetchDbRecipes().catch(() => { /* details are optional */ });
+    return () => { cancelled = true; };
   }, [mealPlans, user]);
 
   const sortedMealPlans = useMemo(() => {
@@ -760,7 +764,7 @@ export const MealPlanTab = () => {
                       alt={displayName}
                       className="w-full h-full object-cover rounded-lg"
                       loading="eager"
-                      {...({ fetchpriority: "high" } as any)}
+                      fetchPriority="high"
                       decoding="sync"
                       crossOrigin="anonymous"
                       referrerPolicy="no-referrer"
