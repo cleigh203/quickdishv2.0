@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, lazy, Suspense, useRef } from "react";
+import { useState, useEffect, useMemo, lazy, Suspense } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useSmartNavigation } from "@/hooks/useSmartNavigation";
 import { Search, TrendingUp, Sparkles, HelpCircle, Mic, MicOff, Play, FastForward, Rewind, RotateCcw, Timer, CheckCircle, X, Heart, CalendarDays, ShoppingCart, ChevronRight } from "lucide-react";
@@ -9,7 +9,7 @@ import { Recipe } from "@/types/recipe";
 import { BottomNav } from "@/components/BottomNav";
 import { getRecipeImage } from "@/utils/recipeImages";
 import { supabase } from "@/integrations/supabase/client";
-import { useToast } from "@/hooks/use-toast";
+import { useVoiceSearch } from "@/hooks/useVoiceSearch";
 import RecipeDetail from "./RecipeDetail";
 
 const AiGenerationPrompt = lazy(() => import("@/components/AiGenerationPrompt").then(m => ({ default: m.AiGenerationPrompt })));
@@ -20,16 +20,14 @@ const Index = () => {
   const { user } = useAuth();
   const { recipes: allRecipes, isLoading: isLoadingRecipes } = useRecipes();
   const { saveRecipe, isSaved, unsaveRecipe } = useSavedRecipes();
-  const { toast } = useToast();
   const [searchQuery, setSearchQuery] = useState("");
   const [featuredRecipes, setFeaturedRecipes] = useState<Recipe[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAiPrompt, setShowAiPrompt] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
-  const [isListening, setIsListening] = useState(false);
-  const [voiceSupported, setVoiceSupported] = useState(false);
-  const recognitionRef = useRef<any>(null);
+  const { isListening, isSupported: voiceSupported, startListening, stopListening } = useVoiceSearch(setSearchQuery);
+  const toggleVoiceSearch = () => { if (isListening) stopListening(); else void startListening(); };
   const [filters, setFilters] = useState({
     prepTime: 'all', // 'all', '15', '30', '31+'
     difficulty: 'all', // 'all', 'easy', 'medium', 'hard'
@@ -102,101 +100,6 @@ const Index = () => {
       }, 100);
     }
   }, [location.pathname]); // Only when pathname changes
-
-  // Check if voice is supported
-  useEffect(() => {
-    const checkVoiceSupport = () => {
-      const hasVoice = 'webkitSpeechRecognition' in window || 'SpeechRecognition' in window;
-      setVoiceSupported(hasVoice);
-    };
-    checkVoiceSupport();
-  }, []);
-
-  // Cleanup voice recognition on unmount
-  useEffect(() => {
-    return () => {
-      if (recognitionRef.current) {
-        recognitionRef.current.stop();
-        recognitionRef.current = null;
-      }
-    };
-  }, []);
-
-  const toggleVoiceSearch = () => {
-    if (!voiceSupported) {
-      toast({
-        title: "Voice not supported",
-        description: "Your device doesn't support voice search",
-        variant: "destructive"
-      });
-      return;
-    }
-
-    if (isListening) {
-      // Stop listening
-      if (recognitionRef.current) {
-        recognitionRef.current.stop();
-        recognitionRef.current = null;
-      }
-      setIsListening(false);
-    } else {
-      // Start listening
-      try {
-        const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-        const recognition = new SpeechRecognition();
-        
-        recognition.continuous = false;
-        recognition.interimResults = false;
-        recognition.lang = 'en-US';
-
-        recognition.onstart = () => {
-          setIsListening(true);
-        };
-
-        recognition.onresult = (event: any) => {
-          const transcript = event.results[0][0].transcript;
-          console.log('Voice input:', transcript);
-          setSearchQuery(transcript);
-          
-          // Auto-search after voice input (search happens automatically via filterByIngredients)
-          // No need for explicit handleSearch call since filtering is reactive
-        };
-
-        recognition.onerror = (event: any) => {
-          console.error('Speech recognition error:', event.error);
-          setIsListening(false);
-          
-          if (event.error === 'not-allowed') {
-            toast({
-              title: "Microphone access denied",
-              description: "Please enable microphone permissions",
-              variant: "destructive"
-            });
-          }
-        };
-
-        recognition.onend = () => {
-          setIsListening(false);
-        };
-
-        recognition.start();
-        recognitionRef.current = recognition;
-        
-        toast({
-          title: "🎤 Listening...",
-          description: "Say your ingredients",
-        });
-      } catch (error) {
-        console.error('Voice search error:', error);
-        setIsListening(false);
-        toast({
-          title: "Couldn't start voice search",
-          description: "Please check microphone permissions",
-          variant: "destructive"
-        });
-      }
-    }
-  };
 
   // Get featured/trending recipes (rotated daily)
   useEffect(() => {

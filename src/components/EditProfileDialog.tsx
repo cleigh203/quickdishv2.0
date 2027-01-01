@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -7,6 +7,8 @@ import { Camera, Loader2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
+import { AVATAR_ACCEPT, avatarObjectPath } from '@/lib/avatarSafety';
+import { useAvatarSelection } from '@/hooks/useAvatarSelection';
 
 interface EditProfileDialogProps {
   open: boolean;
@@ -16,111 +18,50 @@ interface EditProfileDialogProps {
   onUpdate: () => void;
 }
 
-export function EditProfileDialog({
+export function EditProfileDialog(props: EditProfileDialogProps) {
+  const { user } = useAuth();
+  return props.open && user ? <EditProfileForm key={user.id} {...props} owner={user.id} /> : null;
+}
+function EditProfileForm({
   open,
   onOpenChange,
   currentDisplayName,
   currentAvatarUrl,
-  onUpdate,
-}: EditProfileDialogProps) {
-  const { user } = useAuth();
+  onUpdate, owner,
+}: EditProfileDialogProps & { owner: string }) {
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
   const [displayName, setDisplayName] = useState(currentDisplayName || '');
-  const [avatarFile, setAvatarFile] = useState<File | null>(null);
-  const [avatarPreview, setAvatarPreview] = useState<string | null>(currentAvatarUrl);
-
-  useEffect(() => {
-    setDisplayName(currentDisplayName || '');
-    setAvatarPreview(currentAvatarUrl);
-  }, [currentDisplayName, currentAvatarUrl, open]);
-
-  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setAvatarFile(file);
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setAvatarPreview(reader.result as string);
-      };
-      reader.readAsDataURL(file);
-    }
-  };
-
+  const { avatarFile, avatarPreview, isPreparing, selectAvatar } = useAvatarSelection();
+  const active = useRef(false), busy = useRef(false);
+  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
+  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => { const file = e.target.files?.[0]; e.target.value = ''; void selectAvatar(file); };
   const handleSave = async () => {
-    if (!user) return;
-
-    setLoading(true);
+    if (!active.current || busy.current || isPreparing) return;
+    busy.current = true; setLoading(true);
     try {
       let avatarUrl = currentAvatarUrl;
-
-      // Upload new avatar if provided
       if (avatarFile) {
-        // Ensure bucket exists and user has permissions
-        try {
-          const listProbe = await supabase.storage.from('avatars').list('', { limit: 1 });
-          if ((listProbe as any)?.error?.message?.toLowerCase()?.includes('tenant') || (listProbe as any)?.error?.status === 400) {
-            throw new Error('Storage not configured: Missing avatars bucket or tenant config');
-          }
-        } catch (probeErr: any) {
-          console.warn('Storage probe warning:', probeErr?.message || probeErr);
-        }
-
-        const fileExt = avatarFile.name.split('.').pop();
-        const fileName = `${user.id}-${Date.now()}.${fileExt}`;
-        const filePath = `avatars/${fileName}`;
-
-        const { error: uploadError } = await supabase.storage
-          .from('avatars')
-          .upload(filePath, avatarFile);
-
-        if (uploadError) {
-          const message = uploadError.message || 'Avatar upload failed';
-          if (message.toLowerCase().includes('tenant')) {
-            throw new Error('Avatar upload failed: Storage tenant not configured. Create an "avatars" bucket and set policies.');
-          }
-          throw uploadError;
-        }
-
-        const { data: { publicUrl } } = supabase.storage
-          .from('avatars')
-          .getPublicUrl(filePath);
-
-        avatarUrl = publicUrl;
+        const filePath = avatarObjectPath(owner);
+        const { error } = await supabase.storage.from('avatars').upload(filePath, avatarFile, { contentType: 'image/jpeg', upsert: false });
+        if (error) throw error;
+        if (!active.current) return;
+        avatarUrl = supabase.storage.from('avatars').getPublicUrl(filePath).data.publicUrl;
       }
-
-      // Update profile
-      const { error } = await supabase
-        .from('profiles')
-        .update({
-          display_name: displayName || null,
-          avatar_url: avatarUrl,
-        })
-        .eq('id', user.id);
-
-      if (error) throw error;
-
-      toast({
-        title: 'Profile updated',
-        description: 'Your profile has been updated successfully',
-      });
-
-      onUpdate();
-      onOpenChange(false);
-    } catch (error: any) {
-      console.error('Error updating profile:', error);
-      toast({
-        title: 'Error',
-        description: error.message,
-        variant: 'destructive',
-      });
-    } finally {
-      setLoading(false);
-    }
+      if (!active.current) return;
+      const { data, error } = await supabase.from('profiles').update({ display_name: displayName.trim() || null, ...(avatarFile ? {avatar_url: avatarUrl} : {}) }).eq('id', owner).select('id').abortSignal(AbortSignal.timeout(15000)).maybeSingle();
+      if (!active.current) return;
+      if (error || data?.id !== owner) throw new Error('Profile update unconfirmed');
+      toast({ title: 'Profile updated', description: 'Your profile has been updated successfully' });
+      onUpdate(); onOpenChange(false);
+    } catch {
+      if (active.current) toast({ title: 'Profile not saved', description: 'Please try again.', variant: 'destructive' });
+    } finally { busy.current = false; if (active.current) setLoading(false); }
   };
+  const preview = avatarPreview ?? currentAvatarUrl;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={value => { if (!busy.current) onOpenChange(value); }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Edit Profile</DialogTitle>
@@ -132,9 +73,9 @@ export function EditProfileDialog({
           <div className="flex flex-col items-center gap-4">
             <div className="relative">
               <div className="w-32 h-32 rounded-full bg-muted flex items-center justify-center overflow-hidden">
-                {avatarPreview ? (
+                {preview ? (
                 <img
-                  src={avatarPreview}
+                  src={preview}
                   alt="Avatar preview"
                   className="w-full h-full object-cover"
                   loading="eager"
@@ -144,7 +85,7 @@ export function EditProfileDialog({
                   referrerPolicy="no-referrer"
                   onError={(e) => {
                     const target = e.target as HTMLImageElement;
-                    target.src = 'https://via.placeholder.com/128/10b981/ffffff?text=User';
+                    if (!target.src.endsWith('/logo.png')) target.src = '/logo.png';
                   }}
                 />
                 ) : (
@@ -159,7 +100,8 @@ export function EditProfileDialog({
                 <input
                   id="avatar-edit"
                   type="file"
-                  accept="image/*"
+                  accept={AVATAR_ACCEPT}
+                  disabled={loading || isPreparing}
                   className="hidden"
                   onChange={handleAvatarChange}
                 />
@@ -167,12 +109,15 @@ export function EditProfileDialog({
             </div>
           </div>
 
+          <p className="text-xs text-muted-foreground text-center">Profile pictures are publicly accessible. JPEG, PNG or WebP, up to 5 MB.</p>
           {/* Display Name */}
           <div className="space-y-2">
             <Label htmlFor="display-name-edit">Display Name</Label>
             <Input
               id="display-name-edit"
               placeholder="Enter your name"
+              maxLength={50}
+              disabled={loading}
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
             />
@@ -188,7 +133,7 @@ export function EditProfileDialog({
           >
             Cancel
           </Button>
-          <Button onClick={handleSave} className="flex-1" disabled={loading}>
+          <Button onClick={handleSave} className="flex-1" disabled={loading || isPreparing}>
             {loading ? (
               <>
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />

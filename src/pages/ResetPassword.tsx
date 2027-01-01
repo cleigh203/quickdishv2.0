@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
@@ -8,6 +8,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { useToast } from '@/hooks/use-toast';
 import { z } from 'zod';
 import { Lock } from 'lucide-react';
+import { parseRecoveryLink } from '@/lib/passwordRecovery';
+import { recoveryTracker } from '@/lib/recoveryMonitor';
 const logo = '/logo.png';
 
 const passwordSchema = z.object({
@@ -20,55 +22,61 @@ const passwordSchema = z.object({
 
 const ResetPassword = () => {
   const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState<'checking' | 'ready' | 'invalid' | 'updated'>('checking');
+  const active = useRef(false), busy = useRef(false);
+  const verification = useRef<Promise<boolean> | null>(null);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const navigate = useNavigate();
   const { toast } = useToast();
 
   useEffect(() => {
-    // Check if user accessed via password reset link
-    supabase.auth.onAuthStateChange(async (event) => {
-      if (event === "PASSWORD_RECOVERY") {
-        // User is in password recovery mode
-      }
+    active.current = true;
+    let current = true;
+    if (!verification.current) verification.current = (async () => {
+      try {
+        const link = parseRecoveryLink(window.location.search, window.location.hash);
+        if (link.kind === 'invalid') { recoveryTracker.clear(); return false; }
+        const initialized = await supabase.auth.initialize();
+        if (initialized.error) { recoveryTracker.clear(); return false; }
+        if (link.kind === 'otp') {
+          const { data, error } = await supabase.auth.verifyOtp({token_hash: link.tokenHash, type:'recovery'});
+          if (error || !data.session) { recoveryTracker.clear(); return false; }
+        }
+        const { data, error } = await supabase.auth.getSession();
+        if (error || !data.session) return false;
+        return await recoveryTracker.waitFor(data.session);
+      } catch { recoveryTracker.clear(); return false; }
+    })();
+    void verification.current.then(valid => {
+      if (!current) return;
+      if (window.location.pathname === '/auth/reset-password') window.history.replaceState(window.history.state, '', window.location.pathname);
+      setStatus(valid ? 'ready' : 'invalid');
     });
+    return () => { current = false; active.current = false; };
   }, []);
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
-
+    if (status !== 'ready' || busy.current || !active.current) return;
+    busy.current = true; setLoading(true);
     try {
       const validated = passwordSchema.parse({ password, confirmPassword });
-      
-      const { error } = await supabase.auth.updateUser({
-        password: validated.password
-      });
-
-      if (error) {
-        toast({
-          title: 'Reset failed',
-          description: error.message,
-          variant: 'destructive',
-        });
-      } else {
-        toast({
-          title: 'Password updated!',
-          description: 'You can now sign in with your new password',
-        });
-        navigate('/auth');
-      }
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+      if (!active.current) return;
+      if (sessionError || !session || !recoveryTracker.matches(session)) { setStatus('invalid'); return; }
+      const { data, error } = await supabase.auth.updateUser({ password: validated.password });
+      if (!active.current || !recoveryTracker.matches(session)) return;
+      if (error || data.user?.id !== session.user.id) throw new Error('Password update unconfirmed');
+      recoveryTracker.clear(); setStatus('updated'); setPassword(''); setConfirmPassword('');
+      toast({ title: 'Password updated', description: 'Please sign in with your new password.' });
+      const result = await supabase.auth.signOut({scope:'local'});
+      if (!active.current) return;
+      if (!result.error) navigate('/auth', {replace:true});
+      else toast({ title:'Password changed', description:'Sign out from your profile before signing in again.' });
     } catch (error) {
-      if (error instanceof z.ZodError) {
-        toast({
-          title: 'Validation error',
-          description: error.issues[0]?.message ?? "Please check the entered information.",
-          variant: 'destructive',
-        });
-      }
-    } finally {
-      setLoading(false);
-    }
+      if (active.current) toast({title: 'Reset failed', description: error instanceof z.ZodError ? error.issues[0]?.message ?? 'Check your password.' : 'Please request a new recovery link or try again.', variant:'destructive'});
+    } finally { busy.current = false; if (active.current) setLoading(false); }
   };
 
   return (
@@ -88,10 +96,10 @@ const ResetPassword = () => {
             />
           </div>
           <CardTitle>Set New Password</CardTitle>
-          <CardDescription>Enter your new password below</CardDescription>
+          <CardDescription>{status === 'ready' ? 'Enter your new password below' : status === 'checking' ? 'Verifying your recovery link…' : status === 'updated' ? 'Your password was updated.' : 'This recovery link is invalid or expired. Request a new link to reset your password.'}</CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleResetPassword} className="space-y-4">
+          {status === 'ready' ? <form onSubmit={handleResetPassword} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="password">New Password</Label>
               <div className="relative">
@@ -99,6 +107,8 @@ const ResetPassword = () => {
                 <Input
                   id="password"
                   type="password"
+                  autoComplete="new-password"
+                  disabled={loading}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="pl-9"
@@ -114,6 +124,8 @@ const ResetPassword = () => {
                 <Input
                   id="confirmPassword"
                   type="password"
+                  autoComplete="new-password"
+                  disabled={loading}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   className="pl-9"
@@ -136,7 +148,7 @@ const ResetPassword = () => {
                 Sign in
               </button>
             </p>
-          </form>
+          </form> : status !== 'checking' && <Button className="w-full" onClick={() => navigate('/auth', {replace:true})}>{status === 'updated' ? 'Continue' : 'Back to sign in'}</Button>}
         </CardContent>
       </Card>
     </div>

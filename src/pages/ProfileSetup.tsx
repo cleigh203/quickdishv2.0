@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
@@ -8,6 +8,8 @@ import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useToast } from '@/hooks/use-toast';
+import { AVATAR_ACCEPT, avatarObjectPath } from '@/lib/avatarSafety';
+import { useAvatarSelection } from '@/hooks/useAvatarSelection';
 import { Camera, ChevronRight, ChevronLeft } from 'lucide-react';
 
 const DIETARY_OPTIONS = [
@@ -44,32 +46,26 @@ const LEARNING_OPTIONS = [
 ];
 
 export default function ProfileSetup() {
-  const navigate = useNavigate();
   const { user } = useAuth();
+  return user ? <ProfileSetupForm key={user.id} owner={user.id} /> : null;
+}
+function ProfileSetupForm({ owner }: { owner: string }) {
+  const navigate = useNavigate();
   const { toast } = useToast();
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
 
   // Form state
   const [displayName, setDisplayName] = useState('');
-  const [avatarFile, setAvatarFile] = useState<File | null>(null);
-  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const { avatarFile, avatarPreview, isPreparing, selectAvatar } = useAvatarSelection();
+  const active = useRef(false), busy = useRef(false);
+  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   const [dietaryPreferences, setDietaryPreferences] = useState<string[]>([]);
   const [skillLevel, setSkillLevel] = useState('beginner');
   const [favoriteCuisines, setFavoriteCuisines] = useState<string[]>([]);
   const [learningGoals, setLearningGoals] = useState<string[]>([]);
 
-  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setAvatarFile(file);
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setAvatarPreview(reader.result as string);
-      };
-      reader.readAsDataURL(file);
-    }
-  };
+  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => { const file = e.target.files?.[0]; e.target.value = ''; void selectAvatar(file); };
 
   const toggleArrayItem = (array: string[], setArray: (arr: string[]) => void, item: string) => {
     if (array.includes(item)) {
@@ -98,62 +94,29 @@ export default function ProfileSetup() {
   };
 
   const handleComplete = async () => {
-    if (!user) return;
-
-    setLoading(true);
+    if (!active.current || busy.current || isPreparing) return;
+    busy.current = true; setLoading(true);
     try {
-      let avatarUrl = null;
-
-      // Upload avatar if provided
+      let avatarUrl: string | undefined;
       if (avatarFile) {
-        const fileExt = avatarFile.name.split('.').pop();
-        const fileName = `${user.id}-${Math.random()}.${fileExt}`;
-        const filePath = `avatars/${fileName}`;
-
-        const { error: uploadError } = await supabase.storage
-          .from('avatars')
-          .upload(filePath, avatarFile);
-
-        if (uploadError) throw uploadError;
-
-        const { data: { publicUrl } } = supabase.storage
-          .from('avatars')
-          .getPublicUrl(filePath);
-
-        avatarUrl = publicUrl;
+        const filePath = avatarObjectPath(owner);
+        const { error } = await supabase.storage.from('avatars').upload(filePath, avatarFile, { contentType: 'image/jpeg', upsert: false });
+        if (error) throw error;
+        if (!active.current) return;
+        avatarUrl = supabase.storage.from('avatars').getPublicUrl(filePath).data.publicUrl;
       }
-
-      // Update profile
-      const { error } = await supabase
-        .from('profiles')
-        .update({
-          display_name: displayName || null,
-          avatar_url: avatarUrl,
-          dietary_preferences: dietaryPreferences.length > 0 ? dietaryPreferences : null,
-          skill_level: skillLevel,
-          favorite_cuisines: favoriteCuisines.length > 0 ? favoriteCuisines : null,
-          learning_goals: learningGoals.length > 0 ? learningGoals : null,
-        })
-        .eq('id', user.id);
-
-      if (error) throw error;
-
-      toast({
-        title: 'Profile setup complete!',
-        description: 'Welcome to Quick Dish',
-      });
-
-      navigate('/');
-    } catch (error: any) {
-      console.error('Error completing profile setup:', error);
-      toast({
-        title: 'Error',
-        description: error.message,
-        variant: 'destructive',
-      });
-    } finally {
-      setLoading(false);
-    }
+      if (!active.current) return;
+      const { data, error } = await supabase.from('profiles').update({
+        ...(displayName.trim() ? {display_name: displayName.trim()} : {}), ...(avatarUrl ? {avatar_url: avatarUrl} : {}),
+        dietary_preferences: dietaryPreferences.length ? dietaryPreferences : null, skill_level: skillLevel,
+        favorite_cuisines: favoriteCuisines.length ? favoriteCuisines : null,
+        learning_goals: learningGoals.length ? learningGoals : null,
+      }).eq('id', owner).select('id').abortSignal(AbortSignal.timeout(15000)).maybeSingle();
+      if (!active.current) return;
+      if (error || data?.id !== owner) throw new Error('Profile update unconfirmed');
+      toast({ title: 'Profile setup complete!', description: 'Welcome to Quick Dish' }); navigate('/');
+    } catch { if (active.current) toast({ title: 'Profile not saved', description: 'Please try again.', variant: 'destructive' }); }
+    finally { busy.current = false; if (active.current) setLoading(false); }
   };
 
   return (
@@ -211,7 +174,7 @@ export default function ProfileSetup() {
                       referrerPolicy="no-referrer"
                       onError={(e) => {
                         const target = e.target as HTMLImageElement;
-                        target.src = 'https://via.placeholder.com/128/10b981/ffffff?text=User';
+                        if (!target.src.endsWith('/logo.png')) target.src = '/logo.png';
                       }}
                     />
                   ) : (
@@ -226,13 +189,14 @@ export default function ProfileSetup() {
                   <input
                     id="avatar-upload"
                     type="file"
-                    accept="image/*"
+                    accept={AVATAR_ACCEPT}
+                    disabled={loading || isPreparing}
                     className="hidden"
                     onChange={handleAvatarChange}
                   />
                 </label>
               </div>
-              <p className="text-sm text-muted-foreground">Upload a profile picture (optional)</p>
+              <p className="text-sm text-muted-foreground">Optional public profile picture · JPEG, PNG or WebP, up to 5 MB</p>
             </div>
 
             {/* Display name */}
@@ -241,6 +205,7 @@ export default function ProfileSetup() {
               <Input
                 id="display-name"
                 placeholder="Enter your name"
+                maxLength={50}
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
               />
@@ -385,7 +350,7 @@ export default function ProfileSetup() {
                 Back
               </Button>
             )}
-            <Button onClick={handleNext} disabled={loading}>
+            <Button onClick={handleNext} disabled={loading || isPreparing}>
               {loading ? (
                 'Saving...'
               ) : step === 3 ? (

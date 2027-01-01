@@ -82,3 +82,9 @@ psql <<'SQL'
 DO $$ BEGIN ASSERT (SELECT ai_generations_used_today FROM public.profiles WHERE id='00000000-0000-0000-0000-000000000013')=1, 'concurrent counter must equal one'; END $$;
 SQL
 echo 'PASS: two concurrent requests cannot exceed the free recipe quota'
+
+# Exercise the real avatar migration against a disposable synthetic storage schema.
+psql < tests/sql/avatar-storage-setup.sql
+psql < supabase/migrations/20251003144123_193bbcf8-bf77-4494-bc63-381050dad749.sql
+psql < supabase/migrations/20261231000100_avatar_storage_guard.sql
+psql < tests/sql/avatar-storage-assertions.sql

@@ -78,9 +78,12 @@ export const useAiRecipeGeneration = () => {
       const { recipe, remaining } = decoded;
       setState({ scope, generating: true, remaining });
       // The Edge Function already stores the exact recipe ID; confirm the separate favorite insert.
-      const result = await supabase.from('saved_recipes').insert({ user_id: userId, recipe_id: recipe.id }).select('id').maybeSingle();
+      let saved = false;
+      try {
+        const result = await supabase.from('saved_recipes').insert({ user_id: userId, recipe_id: recipe.id }).select('id').maybeSingle();
+        saved = !result.error && Boolean(result.data?.id);
+      } catch { /* The recipe itself is already stored; do not encourage a second paid generation. */ }
       if (!current()) return null;
-      const saved = !result.error && Boolean(result.data?.id);
       addGeneratedRecipe(recipe);
       void queryClient.invalidateQueries({ queryKey: ['generated-recipes'] });
       void queryClient.invalidateQueries({ queryKey: ['saved-recipes'] });

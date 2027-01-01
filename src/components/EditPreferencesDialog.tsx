@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -54,13 +54,16 @@ interface EditPreferencesDialogProps {
   onUpdate: () => void;
 }
 
-export function EditPreferencesDialog({
+export function EditPreferencesDialog(props: EditPreferencesDialogProps) {
+  const { user } = useAuth();
+  return props.open && user ? <EditPreferencesForm key={user.id} {...props} owner={user.id} /> : null;
+}
+function EditPreferencesForm({
   open,
   onOpenChange,
   currentPreferences,
-  onUpdate,
-}: EditPreferencesDialogProps) {
-  const { user } = useAuth();
+  onUpdate, owner,
+}: EditPreferencesDialogProps & { owner: string }) {
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
   
@@ -75,14 +78,9 @@ export function EditPreferencesDialog({
     currentPreferences.learning_goals || []
   );
 
-  useEffect(() => {
-    if (open) {
-      setDietaryPreferences(currentPreferences.dietary_preferences || []);
-      setSkillLevel(currentPreferences.skill_level || 'beginner');
-      setFavoriteCuisines(currentPreferences.favorite_cuisines || []);
-      setLearningGoals(currentPreferences.learning_goals || []);
-    }
-  }, [currentPreferences, open]);
+  // Initialize from props only when the dialog opens; background refreshes must not overwrite edits.
+  const active = useRef(false), busy = useRef(false);
+  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
 
   const toggleArrayItem = (array: string[], setArray: (arr: string[]) => void, item: string) => {
     if (array.includes(item)) {
@@ -93,11 +91,10 @@ export function EditPreferencesDialog({
   };
 
   const handleSave = async () => {
-    if (!user) return;
-
-    setLoading(true);
+    if (!active.current || busy.current) return;
+    busy.current = true; setLoading(true);
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('profiles')
         .update({
           dietary_preferences: dietaryPreferences.length > 0 ? dietaryPreferences : null,
@@ -105,9 +102,10 @@ export function EditPreferencesDialog({
           favorite_cuisines: favoriteCuisines.length > 0 ? favoriteCuisines : null,
           learning_goals: learningGoals.length > 0 ? learningGoals : null,
         })
-        .eq('id', user.id);
+        .eq('id', owner).select('id').abortSignal(AbortSignal.timeout(15000)).maybeSingle();
 
-      if (error) throw error;
+      if (!active.current) return;
+      if (error || data?.id !== owner) throw new Error('Preferences update unconfirmed');
 
       toast({
         title: 'Preferences updated',
@@ -116,20 +114,13 @@ export function EditPreferencesDialog({
 
       onUpdate();
       onOpenChange(false);
-    } catch (error: any) {
-      console.error('Error updating preferences:', error);
-      toast({
-        title: 'Error',
-        description: error.message,
-        variant: 'destructive',
-      });
-    } finally {
-      setLoading(false);
-    }
+    } catch {
+      if (active.current) toast({ title: 'Preferences not saved', description: 'Please try again.', variant: 'destructive' });
+    } finally { busy.current = false; if (active.current) setLoading(false); }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={value => { if (!busy.current) onOpenChange(value); }}>
       <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Edit Preferences</DialogTitle>

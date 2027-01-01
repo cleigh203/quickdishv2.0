@@ -481,3 +481,81 @@ test('AI response validation, same-account reentry, duplicate clicks and unmount
   assert.deepEqual(saved,[{user_id:'A',recipe_id:'ai-example'}]); assert.equal(additions.length,1);
   const third=h.render(useAiRecipeGeneration).generateRecipe('new'); h.unmount(); pending[2].resolve({data:reply,error:null}); assert.equal(await third,null); assert.equal(saved.length,1);
 });
+
+const avatarSafety = await load('src/lib/avatarSafety.ts');
+test('avatar input requires bounded matching raster signatures and canonical owned paths', async () => {
+  const owner='00000000-0000-0000-0000-000000000001', nonce='12345678-1234-1234-1234-123456789012';
+  assert.equal(avatarSafety.avatarObjectPath(owner,nonce),owner+'/'+nonce+'.jpg');
+  assert.throws(()=>avatarSafety.avatarObjectPath('../other',nonce));
+  assert.throws(()=>avatarSafety.avatarObjectPath(owner,'payload.svg'));
+  const jpeg = new Uint8Array([255,216,255,224,0,0]);
+  assert.equal(await avatarSafety.validateAvatarSource(new Blob([jpeg],{type:'image/jpeg'})),'image/jpeg');
+  assert.equal(await avatarSafety.validateAvatarSource(new Blob([new Uint8Array([137,80,78,71,13,10,26,10])],{type:'image/png'})),'image/png');
+  assert.equal(await avatarSafety.validateAvatarSource(new Blob(['RIFF0000WEBP'],{type:'image/webp'})),'image/webp');
+  for (const value of [new Blob([], {type:'image/jpeg'}), new Blob(['<svg/>'],{type:'image/svg+xml'}), new Blob(['not an image'],{type:'image/jpeg'}), new Blob([jpeg],{type:'image/png'}), new Blob([new Uint8Array(avatarSafety.MAX_AVATAR_BYTES+1)],{type:'image/jpeg'})]) await assert.rejects(avatarSafety.validateAvatarSource(value));
+});
+test('avatar normalization removes source bytes and metadata and caps dimensions', async () => {
+  const oldImage=globalThis.Image, oldDocument=globalThis.document; let rendered=false, exported=false, canvas;
+  try {
+    globalThis.Image=class { naturalWidth=1600; naturalHeight=800; async decode(){} };
+    globalThis.document={createElement(type){assert.equal(type,'canvas');canvas={width:0,height:0,getContext:()=>({fillRect(){},drawImage(){rendered=true;}}),toBlob(cb,type,quality){assert.equal(type,'image/jpeg');assert.equal(quality,0.85);exported=true;cb(new Blob(['encoded'],{type}));}};return canvas;}};
+    const result=await avatarSafety.sanitizeAvatar(new Blob([new Uint8Array([255,216,255]),'private metadata'],{type:'image/jpeg'}));
+    assert.equal(await result.text(),'encoded');assert.equal(canvas.width,768);assert.equal(canvas.height,384);assert.equal(rendered&&exported,true);
+    globalThis.Image=class {naturalWidth=10000;naturalHeight=10000;async decode(){}};
+    await assert.rejects(avatarSafety.sanitizeAvatar(new Blob([new Uint8Array([255,216,255])],{type:'image/jpeg'})));
+  } finally {globalThis.Image=oldImage;globalThis.document=oldDocument;}
+});
+test('avatar picker ignores superseded decoding and unmount results', async () => {
+  const h=harness(), pending=[], notices=[];
+  const {useAvatarSelection}=await load('src/hooks/useAvatarSelection.ts',{react:h.react,'@/lib/avatarSafety':{sanitizeAvatar(){const d=deferred();pending.push(d);return d.promise;}},'@/hooks/use-toast':{useToast:()=>({toast:value=>notices.push(value)})}});
+  const initial=h.render(useAvatarSelection);const first=initial.selectAvatar({}), second=initial.selectAvatar({});
+  const newer=new Blob(['new'],{type:'image/jpeg'});pending[1].resolve(newer);await second;
+  pending[0].resolve(new Blob(['old'],{type:'image/jpeg'}));await first;
+  const current=h.render(useAvatarSelection);assert.equal(current.avatarFile,newer);assert.equal(current.isPreparing,false);
+  const third=current.selectAvatar({});h.unmount();pending[2].resolve(new Blob(['late']));await third;assert.equal(notices.length,0);
+});
+const recoverySafety=await load('src/lib/passwordRecovery.ts');
+test('password recovery links reject errors, competing tokens and non-recovery types',()=>{
+  for (const [search,hash] of [['?error=access_denied',''],['?token_hash=x&type=signup',''],['?token_hash=x',''],['?code=a&code=b',''],['?code=a','#token_hash=b'],['?code=a','#access_token=b&refresh_token=c&type=recovery'],['','#access_token=a&type=recovery'],['','#access_token=a&refresh_token=b&type=signup'],['?access_token=x&refresh_token=y','']]) assert.equal(recoverySafety.parseRecoveryLink(search,hash).kind,'invalid');
+  assert.deepEqual(recoverySafety.parseRecoveryLink('?token_hash=synthetic&type=recovery',''),{kind:'otp',tokenHash:'synthetic'});
+  assert.equal(recoverySafety.parseRecoveryLink('?code=synthetic','').kind,'code');assert.equal(recoverySafety.parseRecoveryLink('','#access_token=a&refresh_token=b&type=recovery').kind,'implicit');
+});
+test('recovery grants require SDK recovery event and exact session, expire, and cannot survive relogin',async()=>{
+  let now=100; const tracker=recoverySafety.createRecoveryTracker(()=>now);
+  const session=(id,sid,version=1)=>({user:{id},access_token:'fake.'+Buffer.from(JSON.stringify({session_id:sid,version})).toString('base64url')+'.synthetic'});
+  const a=session('A','original'),refresh=session('A','original',2),relogin=session('A','new'),b=session('B','original');
+  tracker.observe('SIGNED_IN',a,true);assert.equal(tracker.matches(a),false);
+  tracker.observe('PASSWORD_RECOVERY',a,false);assert.equal(tracker.matches(a),false);
+  const wait=tracker.waitFor(a,100);tracker.observe('PASSWORD_RECOVERY',a,true);assert.equal(await wait,true);
+  tracker.observe('TOKEN_REFRESHED',refresh,true);assert.equal(tracker.matches(refresh),true);assert.equal(tracker.matches(b),false);
+  tracker.observe('SIGNED_IN',relogin,true);assert.equal(tracker.matches(a),false);assert.equal(tracker.matches(relogin),false);
+  tracker.observe('PASSWORD_RECOVERY',a,true);tracker.observe('SIGNED_IN',b,true);tracker.observe('SIGNED_IN',a,true);assert.equal(tracker.matches(a),false);
+  tracker.observe('PASSWORD_RECOVERY',a,true);now+=15*60*1000;assert.equal(tracker.matches(a),false);
+  tracker.observe('PASSWORD_RECOVERY',a,true);tracker.observe('SIGNED_OUT',null,true);assert.equal(tracker.matches(a),false);
+});
+test('web voice search has one active capture, full transcript, one completion and no late callbacks', async () => {
+  const h=harness(), heard=[], complete=[], instances=[]; const oldWindow=globalThis.window;
+  try {
+    globalThis.window={SpeechRecognition:class{constructor(){instances.push(this);}start(){}abort(){this.aborted=true;}}};
+    const {useVoiceSearch}=await load('src/hooks/useVoiceSearch.ts',{react:h.react,'@capacitor/core':{Capacitor:{isNativePlatform:()=>false}},'@/hooks/use-toast':{useToast:()=>({toast(){}})}});
+    const render=()=>h.render(()=>useVoiceSearch(text=>heard.push(text),text=>complete.push(text)));
+    render();await new Promise(setImmediate);const first=render();assert.equal(first.isSupported,true);
+    await first.startListening();await first.startListening();assert.equal(instances.length,1);
+    const capture=instances[0], late=capture.onresult;
+    capture.onresult({results:[{0:{transcript:'tomato'},isFinal:true},{0:{transcript:'soup'},isFinal:false}]});
+    capture.onend();assert.deepEqual(heard,['tomato soup']);assert.deepEqual(complete,['tomato soup']);assert.equal(capture.aborted,true);
+    late({results:[{0:{transcript:'late'}}]});assert.equal(heard.length,1);
+    const next=render();await next.startListening();const current=instances[1], later=current.onresult;h.unmount();later({results:[{0:{transcript:'after unmount'}}]});assert.equal(current.aborted,true);assert.equal(complete.length,1);assert.equal(heard.length,1);
+  } finally {globalThis.window=oldWindow;}
+});
+test('native voice cancels pending permission and removes listeners without submitting after unmount', async()=>{
+  const h=harness(), permissions=[], handles=[], heard=[], complete=[];let started=0,stopped=0;
+  const native={available:async()=>({available:true}),requestPermissions(){const d=deferred();permissions.push(d);return d.promise;},addListener:async(event,callback)=>{const handle={event,callback,removed:false,async remove(){this.removed=true;}};handles.push(handle);return handle;},start:async()=>{started++;return {matches:[]};},stop:async()=>{stopped++;}};
+  const {useVoiceSearch}=await load('src/hooks/useVoiceSearch.ts',{react:h.react,'@capacitor/core':{Capacitor:{isNativePlatform:()=>true}},'@capacitor-community/speech-recognition':{SpeechRecognition:native},'@/hooks/use-toast':{useToast:()=>({toast(){}})}});
+  const render=()=>h.render(()=>useVoiceSearch(text=>heard.push(text),text=>complete.push(text)));
+  render();await new Promise(setImmediate);let state=render();assert.equal(state.isSupported,true);
+  const first=state.startListening();await state.startListening();await new Promise(setImmediate);assert.equal(permissions.length,1);
+  state.stopListening();permissions[0].resolve({speechRecognition:'granted'});await first;await new Promise(setImmediate);assert.equal(started,0);assert.equal(handles.length,0);
+  state=render();const second=state.startListening();await new Promise(setImmediate);permissions[1].resolve({speechRecognition:'granted'});await second;assert.equal(started,1);
+  handles[0].callback({matches:['rice']});h.unmount();handles[0].callback({matches:['late']});await new Promise(setImmediate);assert.deepEqual(heard,['rice']);assert.deepEqual(complete,[]);assert.equal(stopped,1);assert.ok(handles.every(handle=>handle.removed));
+});

@@ -34,12 +34,13 @@ interface SpeechRecognition extends EventTarget {
   continuous: boolean;
   interimResults: boolean;
   lang: string;
+  maxAlternatives: number;
   start(): void;
   stop(): void;
   abort(): void;
   onresult: (event: SpeechRecognitionEvent) => void;
   onend: (event: Event) => void;
-  onerror: (event: any) => void;
+  onerror: (event: Event & { error: string }) => void;
   onstart: (event: Event) => void;
 }
 
@@ -183,7 +184,7 @@ const CookingMode = ({ recipe, onExit, servingNote }: CookingModeProps) => {
 
   const playTimerSound = () => {
     try {
-      const Audio = window.AudioContext || (window as any).webkitAudioContext;
+      const Audio = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Audio) return;
       const audioContext = new Audio();
       const oscillator = audioContext.createOscillator();
@@ -244,7 +245,8 @@ const CookingMode = ({ recipe, onExit, servingNote }: CookingModeProps) => {
     recognitionRef.current = null;
     try { recognition?.abort(); } catch { /* already stopped */ }
     try {
-      const isNative = typeof (window as any).Capacitor !== 'undefined' && (window as any).Capacitor.isNativePlatform();
+      const { Capacitor } = await import('@capacitor/core');
+      const isNative = Capacitor.isNativePlatform();
       if (isNative) {
         const { TextToSpeech } = await import('@capacitor-community/text-to-speech');
         if (!mountedRef.current) return;
@@ -332,26 +334,17 @@ const CookingMode = ({ recipe, onExit, servingNote }: CookingModeProps) => {
     if (!mountedRef.current || !isListeningRef.current || isSpeakingRef.current || recognitionRef.current) return;
 
     try {
-      console.log('?? [V4-CLEAN] Starting continuous listening...');
       
-      const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      const recognition = new SpeechRecognition();
+      const speech = window as Window & { SpeechRecognition?: new () => SpeechRecognition; webkitSpeechRecognition?: new () => SpeechRecognition };
+      const Recognition = speech.SpeechRecognition || speech.webkitSpeechRecognition;
+      if (!Recognition) throw new Error("Speech recognition unavailable");
+      const recognition = new Recognition();
 
       recognition.continuous = true; // CONTINUOUS MODE
       recognition.interimResults = false; // Set to false to reduce beeping
       recognition.lang = 'en-US';
       recognition.maxAlternatives = 1; // Reduce processing overhead
       
-      // Try to suppress audio feedback (if supported)
-      try {
-        // Some browsers support this to reduce beeping
-        if ('serviceURI' in recognition) {
-          (recognition as any).serviceURI = '';
-        }
-      } catch (e) {
-        // Not supported, ignore
-      }
-
       recognition.onstart = () => {
         if (recognitionRef.current !== recognition || !isListeningRef.current || !mountedRef.current) { try { recognition.abort(); } catch { /* stopped */ } return; }
         setIsListening(true);
@@ -370,7 +363,7 @@ const CookingMode = ({ recipe, onExit, servingNote }: CookingModeProps) => {
         recognitionRef.current = null;
         if (mountedRef.current && isListeningRef.current && !isSpeakingRef.current) setTimeout(() => startMicListening(), 1000);
       };
-      recognition.onerror = (event: any) => {
+      recognition.onerror = (event: Event & { error: string }) => {
         if (recognitionRef.current !== recognition || !mountedRef.current) return;
         if (event.error === 'aborted' || event.error === 'no-speech') return;
         isListeningRef.current = false;
@@ -382,7 +375,7 @@ const CookingMode = ({ recipe, onExit, servingNote }: CookingModeProps) => {
       recognitionRef.current = recognition;
       recognition.start();
     } catch (error) {
-      console.error('? [V4-CLEAN] Failed to start:', error);
+
       recognitionRef.current = null;
       isListeningRef.current = false;
       toast({ title: "Voice control failed", variant: "destructive" });
@@ -397,35 +390,32 @@ const CookingMode = ({ recipe, onExit, servingNote }: CookingModeProps) => {
     }
 
     if (isListeningRef.current) { // If currently listening, stop it
-      console.log('?? [V4-CLEAN] Stopping voice control');
       isListeningRef.current = false; // Set this early to indicate intent
       setIsListening(false); // Update UI state
-      if (recognitionRef.current) {
-        recognitionRef.current.stop();
-        recognitionRef.current = null;
-      }
+      const recognition = recognitionRef.current;
+      recognitionRef.current = null;
+      try { recognition?.abort(); } catch { /* already stopped */ }
       return;
     }
 
     // Start hands-free mode
-    console.log('?? [V4-CLEAN] Starting voice control');
     isListeningRef.current = true; // Set this early to indicate intent
     setIsListening(true); // Update UI state
 
     // NO AUTO-READ ON START - just start listening
-      console.log('?? [V4-CLEAN] No auto-read on start');
     startMicListening();
   };
 
-  // Keep screen awake
+  // Release a pending screen lock even when the component exits before it resolves.
   useEffect(() => {
-    if ('wakeLock' in navigator) {
-      let wakeLock: any = null;
-      (navigator as any).wakeLock.request('screen')
-        .then((wl: any) => wakeLock = wl)
-        .catch((err: any) => { if (import.meta.env.DEV) console.log('Wake Lock error:', err); });
-      return () => wakeLock?.release();
-    }
+    if (!('wakeLock' in navigator)) return;
+    let disposed = false;
+    let lock: WakeLockSentinel | null = null;
+    void navigator.wakeLock.request('screen').then(async value => {
+      if (disposed) await value.release();
+      else lock = value;
+    }).catch(() => { /* optional browser feature */ });
+    return () => { disposed = true; if (lock) void lock.release().catch(() => {}); };
   }, []);
 
   // Keyboard shortcuts

@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { getVerifiedSubscription } from '@/utils/stripe';
 import { initializeDefaultPantryItems } from '@/utils/defaultPantryItems';
 import { purgeLegacyPassword } from '@/lib/authSafety';
+import '@/lib/recoveryMonitor';
 
 // Helper to get Sentry (only in production with DSN)
 const getSentry = async () => {
@@ -52,7 +53,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  useEffect(() => { purgeLegacyPassword(localStorage); }, []);
+  useEffect(() => { try { purgeLegacyPassword(localStorage); } catch { /* Storage may be disabled. */ } }, []);
   const identityRef = useRef<string | null>(null);
   const premiumRequest = useRef(0);
   const setIdentity = useCallback((session: Session | null) => {
@@ -88,8 +89,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       sawAuthEvent = true;
       setIdentity(nextSession);
       setLoading(false);
-      if (event === 'SIGNED_OUT' && !['/auth', '/'].includes(window.location.pathname)) {
-        navigate('/auth');
+      // The SDK can emit SIGNED_OUT while rejecting an expired callback. Let public auth screens handle errors and scrub their own URLs.
+      if (event === 'SIGNED_OUT' && !['/auth', '/', '/auth/callback', '/auth/reset-password'].includes(window.location.pathname)) {
+        navigate('/auth', { replace: true });
       }
     });
     void supabase.auth.getSession().then(({ data: { session: initialSession } }) => {

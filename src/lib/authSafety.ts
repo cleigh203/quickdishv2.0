@@ -20,6 +20,7 @@ export function parseVerificationLink(search: string, hash: string): Verificatio
   const fields = ['error', 'error_code', 'error_description', 'code', 'token_hash', 'type', 'access_token', 'refresh_token'];
   for (const field of fields) if (query.getAll(field).length + fragment.getAll(field).length > 1) return { kind: 'invalid' };
   if (['error', 'error_code', 'error_description'].some(field => query.has(field) || fragment.has(field))) return { kind: 'invalid' };
+  if (query.has('access_token') || query.has('refresh_token') || fragment.has('code') || fragment.has('token_hash')) return { kind: 'invalid' };
   const type = query.get('type') ?? fragment.get('type');
   if (type && !emailTypes.some(value => value === type)) return { kind: 'invalid' };
   const code = query.get('code'), token = query.get('token_hash'), access = fragment.get('access_token'), refresh = fragment.get('refresh_token');

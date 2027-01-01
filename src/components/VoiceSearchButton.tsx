@@ -1,7 +1,6 @@
 import { Mic, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useVoiceSearch } from "@/hooks/useVoiceSearch";
-import { useRef, useEffect } from "react";
 
 interface VoiceSearchButtonProps {
   onTranscript: (text: string) => void;
@@ -18,29 +17,9 @@ export const VoiceSearchButton = ({
   size = "icon",
   className = ""
 }: VoiceSearchButtonProps) => {
-  const lastTranscriptRef = useRef('');
-  
   const { isListening, isSupported, startListening, stopListening } = useVoiceSearch(
-    (text) => {
-      lastTranscriptRef.current = text;
-      onTranscript(text);
-    }
+    onTranscript, text => onSearchTrigger?.(text)
   );
-
-  // Trigger search when user stops speaking
-  useEffect(() => {
-    if (!isListening && lastTranscriptRef.current && onSearchTrigger) {
-      // Pass the transcript directly to the search function
-      const transcript = lastTranscriptRef.current;
-      console.log('🎤 Voice search triggering with:', transcript);
-      
-      // Small delay to ensure UI updates, then trigger with the transcript
-      setTimeout(() => {
-        onSearchTrigger(transcript);
-        lastTranscriptRef.current = '';
-      }, 300);
-    }
-  }, [isListening, onSearchTrigger]);
 
   if (!isSupported) {
     return null; // Hide button if browser doesn't support speech recognition
@@ -50,8 +29,7 @@ export const VoiceSearchButton = ({
     if (isListening) {
       stopListening();
     } else {
-      lastTranscriptRef.current = ''; // Reset before starting
-      startListening();
+      void startListening();
     }
   };
 
@@ -66,7 +44,9 @@ export const VoiceSearchButton = ({
           ? 'text-primary animate-pulse' 
           : 'text-muted-foreground hover:text-primary'
       } ${className}`}
-      title={isListening ? "Listening..." : "Voice search"}
+      title={isListening ? "Stop voice search" : "Voice search"}
+      aria-label={isListening ? "Stop voice search" : "Voice search"}
+      aria-pressed={isListening}
     >
       {isListening ? (
         <Loader2 className="w-5 h-5 animate-spin" />

@@ -27,6 +27,8 @@ jobs:
       - run: node --test tests/*.test.mjs
       - run: bash tests/sql/run-ownership-fixture.sh
       - run: npm run build
+      - run: npx --no-install playwright install --with-deps chromium --only-shell
+      - run: npm run test:browser
       - run: npm run build:native
       - run: npx --no-install cap sync android
   edge-typecheck:
